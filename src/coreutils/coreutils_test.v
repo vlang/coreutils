@@ -31,9 +31,6 @@ fn run_me(args []string) Run {
 	return r
 }
 
-fn testsuite_begin() {
-}
-
 fn test_unknown_subcommand() {
 	// Verified against the reference on the command line; the harness's
 	// stderr capture for it comes back empty, so this pins this port's own
