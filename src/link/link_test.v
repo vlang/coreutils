@@ -5,12 +5,6 @@ import os
 
 const rig = testing.prepare_rig(util: 'link')
 
-fn testsuite_begin() {
-}
-
-fn testsuite_end() {
-}
-
 fn test_help_and_version() {
 	rig.assert_help_and_version_options_work()
 }
