@@ -5,8 +5,6 @@ const rig = testing.prepare_rig(util: 'pathchk')
 
 // No assert_platform_util here: the reference uutils 0.0.17 has no pathchk, so
 // `coreutils pathchk --version` exits 1 with "function/utility not found".
-fn testsuite_begin() {
-}
 
 fn test_help_and_version() {
 	rig.assert_help_and_version_options_work()
