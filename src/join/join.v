@@ -550,13 +550,13 @@ fn read_lines(path string) ![]string {
 	if path == '-' {
 		return error('standard input is not usable here yet')
 	}
-	if !os.exists(path) {
+	content := os.read_file(path) or {
 		// os.error_posix hands back an IError, whose message still carries the
-		// "; code: N" tail that GNU does not print.
+		// "; code: N" tail that GNU does not print. It is read after the failed
+		// read, which sets errno; a preceding exists() check does not on Windows.
 		posix := os.error_posix()
 		return error('${path}: ' + common.strip_error_code_from_msg(posix.msg()))
 	}
-	content := os.read_file(path) or { return error(err.msg()) }
 	mut out := []string{}
 	for line in content.split_into_lines() {
 		out << line
