@@ -3,11 +3,11 @@ import os
 
 fn main() {
 	set := ddmod.parse_args(os.args[1..])
-	report, code := ddmod.run(set)
-	if code == 0 {
-		print_summary(report, set)
+	report := ddmod.run(set) or {
+		eprintln('dd: ${err.msg()}')
+		exit(1)
 	}
-	exit(code)
+	print_summary(report, set)
 }
 
 // print_summary writes the three lines GNU writes on completion, or the two

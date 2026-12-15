@@ -11,6 +11,7 @@ struct Result {
 mut:
 	code   int
 	stdout string
+	stderr string
 }
 
 fn run_dd(args []string) Result {
@@ -21,6 +22,7 @@ fn run_dd(args []string) Result {
 	r := Result{
 		code:   p.code
 		stdout: p.stdout_slurp()
+		stderr: p.stderr_slurp()
 	}
 	p.close()
 	return r
@@ -34,6 +36,7 @@ fn run_ref(args []string) Result {
 	r := Result{
 		code:   p.code
 		stdout: p.stdout_slurp()
+		stderr: p.stderr_slurp()
 	}
 	p.close()
 	return r
@@ -83,10 +86,8 @@ fn test_matches_reference_skip_and_count_flags() {
 
 fn test_matches_reference_conversions() {
 	assert_same(['if=' + input_path, 'conv=lcase'])
-	// bs=1 leaves swab nothing to exchange, so both are identical by design.
-	assert_same(['if=' + input_path, 'conv=swab', 'bs=1'])
-	// At the default block size the pairs really are exchanged, which is the
-	// case that distinguishes a whole-buffer swap from a per-block one.
+	// GNU swab carries the unpaired byte across block boundaries.
+	assert run_dd(['if=' + input_path, 'conv=swab', 'bs=1']).stdout == '1032547698'
 	assert_same(['if=' + input_path, 'conv=swab'])
 	assert_same(['if=' + input_path, 'bs=4', 'count=1', 'conv=sync'])
 }
@@ -125,12 +126,11 @@ fn test_parse_args_operands() {
 	assert s.seek == 3
 }
 
-fn test_parse_args_ibs_obs_override_bs() {
+fn test_parse_args_bs_overrides_ibs_obs() {
 	s := ddmod.parse_args(['bs=10', 'ibs=4', 'obs=6'])
-	assert s.ibs == 4
-	assert s.obs == 6
-	assert s.ibs_set
-	assert s.obs_set
+	assert s.ibs == 10
+	assert s.obs == 10
+	assert s.bs_set
 }
 
 fn test_parse_args_status_and_conv_lists() {
@@ -174,4 +174,33 @@ fn test_zero_is_allowed_only_where_gnu_allows_it() {
 	assert ddmod.parse_args(['skip=0']).skip == 0
 	// The block-size rejection happens inside parse_args, which exits, so it
 	// is covered by the differential failures test above.
+}
+
+fn test_seek_preserves_prefix() ! {
+	dest := os.join_path(rig.temp_dir, 'dest')
+	for keep in [false, true] {
+		os.write_file(dest, 'abcdef')!
+		mut args := ['if=' + input_path, 'of=' + dest, 'bs=1', 'seek=2', 'count=2']
+		if keep { args << 'conv=notrunc' }
+		assert run_dd(args).code == 0
+		expected := if keep { 'ab01ef' } else { 'ab01' }
+		assert os.read_file(dest)! == expected
+	}
+}
+
+fn test_unsupported_flags_and_overflow_preserve_output() ! {
+	dest := os.join_path(rig.temp_dir, 'original')
+	os.write_file(dest, 'unchanged')!
+	for invalid in ['conv=ebcdic', 'iflag=direct', 'oflag=append', 'bs=0', 'bs=4G',
+		'seek=18446744073709551616', 'seek=18446744073709551615', 'count=16E'] {
+		r := run_dd(['if=' + input_path, 'of=' + dest, 'status=none', invalid])
+		assert r.code != 0 && r.stderr.len > 0
+		assert os.read_file(dest)! == 'unchanged'
+	}
+	assert run_dd(['if=missing.file', 'status=none']).stderr.len > 0
+}
+
+fn test_partial_record_counts() {
+	r := run_dd(['if=' + input_path, 'ibs=4', 'obs=3', 'status=noxfer'])
+	assert r.stderr.replace('\r', '') == '2+1 records in\n3+1 records out\n'
 }

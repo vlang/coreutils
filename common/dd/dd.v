@@ -1,7 +1,5 @@
 module dd
 
-import os
-
 pub enum StatusMode {
 	full
 	noxfer
@@ -13,12 +11,9 @@ pub mut:
 	ifile     string
 	ofile     string
 	bs        u64 = 512
-	ibs       u64
-	obs       u64
-	ibs_set   bool
-	obs_set   bool
-	cbs       u64 = 128
-	cbs_set   bool
+	ibs       u64 = 512
+	obs       u64 = 512
+	bs_set    bool
 	count     u64
 	count_set bool
 	skip      u64
@@ -51,216 +46,101 @@ pub mut:
 	bytes       u64
 }
 
-// run performs the copy and returns the report plus an exit code.
-pub fn run(set Settings) (Report, int) {
-	mut in_data := read_input(set) or {
-		return Report{}, 1
+fn offset(count u64, size u64, bytes bool) !u64 {
+	unit := if bytes { u64(1) } else { size }
+	if count > u64(max_i64) / unit {
+		return error('offset out of range')
 	}
-	mut data := in_data
-
-	// skip and seek are counted in blocks, unless the *_bytes flags turn them
-	// into byte offsets.
-	mut ibs := set.ibs
-	if !set.ibs_set {
-		ibs = set.bs
-	}
-	mut obs := set.obs
-	if !set.obs_set {
-		obs = set.bs
-	}
-	if ibs == 0 {
-		ibs = 512
-	}
-	if obs == 0 {
-		obs = 512
-	}
-
-	mut start := u64(0)
-	if set.skip > 0 {
-		if set.iflag_has('skip_bytes') {
-			start = set.skip
-		} else {
-			start = set.skip * ibs
-		}
-		if start > data.len {
-			start = u64(data.len)
-		}
-	}
-
-	mut out_offset := u64(0)
-	if set.seek > 0 {
-		if set.oflag_has('seek_bytes') {
-			out_offset = set.seek
-		} else {
-			out_offset = set.seek * obs
-		}
-	}
-
-	// count limits either records or bytes, per iflag=count_bytes. With no
-	// count operand the whole remainder is used.
-	mut end := u64(data.len)
-	if set.count_set {
-		mut limit := u64(0)
-		if set.iflag_has('count_bytes') {
-			limit = set.count
-		} else {
-			limit = set.count * ibs
-		}
-		end = start + limit
-		if end > data.len {
-			end = u64(data.len)
-		}
-	}
-	if start > data.len {
-		return Report{}, 0
-	}
-	data = data[int(start)..int(end)]
-
-	// conv=sync pads the final short input block out to a whole one.
-	if set.conv_has('sync') && data.len % int(ibs) != 0 {
-		pad := int(ibs) - (data.len % int(ibs))
-		for _ in 0 .. pad {
-			data << 0
-		}
-	}
-
-	// The record-level conversions all operate on the whole buffer here,
-	// because the byte conversions dd applies are order-independent.
-	if set.conv_has('lcase') {
-		data = map_case(data, false)
-	}
-	if set.conv_has('ucase') {
-		data = map_case(data, true)
-	}
-	if set.conv_has('swab') {
-		data = swap_pairs(data, ibs)
-	}
-	// conv=ascii/ebcdic and friends need cbs and are not implemented; the
-	// caller rejects them before reaching this point.
-
-	mut report := Report{
-		bytes: u64(data.len)
-	}
-	// Full records are counted from the input block size, so a short final
-	// block is reported as partial.
-	if data.len > 0 {
-		report.records_in = u64(data.len) / ibs
-		report.partial_in = u64(data.len) % ibs
-	}
-
-	code := write_output(data, set, out_offset, mut report)
-	return report, code
+	return count * unit
 }
 
-fn map_case(data []u8, upper bool) []u8 {
-	mut out := []u8{cap: data.len}
-	for c in data {
-		if upper {
-			if c >= `a` && c <= `z` {
-				out << c - 32
-			} else {
-				out << c
-			}
-		} else {
-			if c >= `A` && c <= `Z` {
-				out << c + 32
-			} else {
-				out << c
-			}
-		}
-	}
-	return out
+pub fn run(s Settings) !Report {
+	skip := offset(s.skip, s.ibs, s.iflag_has('skip_bytes'))!
+	seek := offset(s.seek, s.obs, s.oflag_has('seek_bytes'))!
+	return transfer(s, skip, seek)
 }
 
-fn swap_pairs(data []u8, block u64) []u8 {
-	mut out := []u8{cap: data.len}
-	// swab exchanges the two bytes of each pair *within a block*, so with
-	// bs=1 there is nothing to exchange and the data passes through.
-	if block < 2 {
-		return data.clone()
-	}
-	mut i := 0
-	for i + 1 < data.len {
-		out << data[i + 1]
-		out << data[i]
-		i += 2
-	}
-	for i < data.len {
-		out << data[i]
-		i++
-	}
-	return out
+struct Writer {
+	fd   int
+	size int
+mut:
+	buf    []u8
+	report Report
 }
 
-fn read_input(set Settings) ?[]u8 {
-	if set.ifile == '' || set.ifile == '-' {
-		mut out := []u8{}
-		mut chunk := []u8{len: 64 * 1024}
-		mut f := os.stdin()
-		for {
-			n := f.read(mut chunk) or { break }
-			if n == 0 {
-				break
-			}
-			out << chunk[..n]
-		}
-		return out
-	}
-	if !os.exists(set.ifile) {
-		report_error(set, "failed to open '${set.ifile}': No such file or directory")
-		return none
-	}
-	return os.read_file_array(set.ifile)
-}
-
-fn write_output(data []u8, set Settings, out_offset u64, mut report Report) int {
-	if set.ofile == '' || set.ofile == '-' {
-		unsafe {
-			write_fds(1, data.data, u64(data.len))
-		}
-		report.records_out = report.records_in
-		report.partial_out = report.partial_in
-		return 0
-	}
-
-	exists := os.exists(set.ofile)
-	if set.conv_has('excl') && exists {
-		report_error(set, "failed to open '${set.ofile}': File exists")
-		return 1
-	}
-	if set.conv_has('nocreat') && !exists {
-		report_error(set, "failed to open '${set.ofile}': No such file or directory")
-		return 1
-	}
-
-	mut f := if exists && set.conv_has('notrunc') {
-		os.open_file(set.ofile, 'r+') or {
-			report_error(set, "failed to open '${set.ofile}': ${err}")
-			return 1
-		}
+fn (mut w Writer) flush() ! {
+	if w.buf.len == 0 { return }
+	write_block(w.fd, w.buf)!
+	if w.buf.len == w.size {
+		w.report.records_out++
 	} else {
-		os.create(set.ofile) or {
-			report_error(set, "failed to open '${set.ofile}': ${err}")
-			return 1
-		}
+		w.report.partial_out++
 	}
-	if out_offset > 0 {
-		f.seek(i64(out_offset), .start) or {}
-	}
-	f.write(data) or {
-		f.close()
-		report_error(set, 'writing to ${set.ofile}: ${err}')
-		return 1
-	}
-	f.close()
-	report.records_out = report.records_in
-	report.partial_out = report.partial_in
-	return 0
+	w.report.bytes += u64(w.buf.len)
+	w.buf.clear()
 }
 
-fn report_error(set Settings, msg string) {
-	if set.status == .none {
-		return
+fn (mut w Writer) put(c u8) ! {
+	w.buf << c
+	if w.buf.len == w.size {
+		w.flush()!
 	}
-	eprintln('dd: ${msg}')
+}
+
+fn copy_blocks(s Settings, input int, output int, skip u64) !Report {
+	mut w := Writer{ fd: output, size: int(s.obs), buf: []u8{cap: int(s.obs)} }
+	mut block := []u8{len: int(s.ibs)}
+	mut discard := skip
+	for discard > 0 {
+		size := if discard < s.ibs { int(discard) } else { block.len }
+		n := read_block(input, mut block, size)!
+		if n == 0 { return w.report }
+		discard -= u64(n)
+	}
+	byte_count := s.iflag_has('count_bytes')
+	sync := s.conv_has('sync')
+	upper := s.conv_has('ucase')
+	lower := s.conv_has('lcase')
+	swab := s.conv_has('swab')
+	mut pending := -1
+	mut left := s.count
+	for !s.count_set || left > 0 {
+		size := if s.count_set && byte_count && left < s.ibs { int(left) } else { block.len }
+		n := read_block(input, mut block, size)!
+		if n == 0 { break }
+		if s.count_set {
+			left -= if byte_count { u64(n) } else { u64(1) }
+		}
+		if n == block.len {
+			w.report.records_in++
+		} else {
+			w.report.partial_in++
+		}
+		end := if sync { block.len } else { n }
+		for i in 0 .. end {
+			mut c := if i < n { block[i] } else { u8(0) }
+			if upper && c >= `a` && c <= `z` {
+				c -= 32
+			} else if lower && c >= `A` && c <= `Z` {
+				c += 32
+			}
+			// Pair adjacent bytes even when split across input blocks.
+			if swab {
+				if pending < 0 {
+					pending = int(c)
+					continue
+				}
+				w.put(c)!
+				c = u8(pending)
+				pending = -1
+			}
+			w.put(c)!
+		}
+		if s.bs_set && !swab && !upper && !lower {
+			w.flush()!
+		}
+	}
+	if pending >= 0 { w.put(u8(pending))! }
+	w.flush()!
+	return w.report
 }
