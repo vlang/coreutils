@@ -226,16 +226,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: coreutils/.gnu
-          key: gnu-suite-${{ runner.os }}-${{ hashFiles('util/gnu_test_suite.vsh') }}
+          key: gnu-suite-${{ runner.os }}-${{ hashFiles('coreutils/util/gnu_test_suite.vsh') }}
       - name: Run the GNU coreutils test suite against our binaries
         run: |
           cd coreutils
-          v run util/gnu_test_suite.vsh --bin-dir bin --jobs $(nproc)
-          status=$?
-          if [ $status -ne 0 ]; then
-            echo "::warning::the GNU suite reported failing tests; see the log below"
+          if ! v run util/gnu_test_suite.vsh --bin-dir bin --jobs "$(nproc)"; then
+            echo "::warning::GNU suite measurement incomplete. See the uploaded logs."
           fi
-          exit 0
       - name: Upload the full suite log
         if: always()
         uses: actions/upload-artifact@v4

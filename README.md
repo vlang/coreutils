@@ -49,21 +49,17 @@ The completed count is updated automatically by a GitHub Action after merge.
 GNU coreutils. They are not 100% compatiable. If you encounter different behaviors,
 compare against the true GNU coreutils version on the Linux-based tests first.
 
-### Compatibility with real GNU coreutils
+### GNU coreutils compatibility
 
-The unit tests in this repository are tests we wrote for ourselves, so a green run
-says our code does what we intended, not that it matches GNU. To answer that
-question, `util/gnu_test_suite.vsh` runs *GNU's own test suite* against the
-binaries this repo builds: it fetches the GNU release tarball, builds it, points
-`tests/local.mk` and every test's `path_prepend_ ./src` at our `bin/` instead of
-GNU's own `src/`, and runs `make check`.
+The weekly GNU test suite report runs the GNU 9.4 tests with this project's
+binaries first on `PATH`. Run `v run util/gnu_test_suite.vsh` after building
+the tools to reproduce the measurement locally.
 
-<!-- GNU_SUITE_RATE -->not yet measured<!-- /GNU_SUITE_RATE -->
-of the runnable tests pass, as of <!-- GNU_SUITE_UPDATED -->never run<!-- /GNU_SUITE_UPDATED -->.
-The figure is written by the `GNU test suite report` workflow, which runs the
-suite on a schedule, so it is a measurement rather than a claim. Tests for tools
-that are not built are reported as `not-run` and excluded from the rate, and the
-full `test-suite.log` is uploaded as a build artifact.
+Pass rate for <!-- GNU_SUITE_UPDATED -->the first scheduled run<!-- /GNU_SUITE_UPDATED --> is <!-- GNU_SUITE_RATE -->pending<!-- /GNU_SUITE_RATE -->.
+
+The rate covers tests in directories named for tools built in `bin/`. It counts
+errors as failures and excludes skipped tests. The workflow uploads both
+`check.log` and `tests/test-suite.log` for inspection.
 
 ## Completed (82/109) - 75% done!
 

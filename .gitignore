@@ -21,3 +21,4 @@ coreutils-*-win.zip
 # The GNU coreutils test suite that util/gnu_test_suite.vsh fetches and builds
 .gnu/
 
+/util/gnu_test_suite
