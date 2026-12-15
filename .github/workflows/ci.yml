@@ -178,13 +178,16 @@ jobs:
           cd coreutils
           ignored=$(grep -E "^\s*'vinix':" build.vsh | grep -oE "'[a-z0-9_]+'" | tr -d "'" |
             grep -vx 'vinix')
+          # These modules are checked together when generating src/multicall.
+          modules=$(grep '^pub const multicall_tools =' common/common.v | grep -oE "'[a-z0-9_]+'" | tr -d "'")
+          ignored+=$'\n'"$modules"
           echo "vinix ignores: ${ignored:-<none>}"
           ok=0 skipped=0 failed=0
           for d in src/*/; do
             name=$(basename "$d")
             # A tool directory is one holding at least one .v file.
             compgen -G "$d*.v" >/dev/null || continue
-            if printf '%s\n' "$ignored" | grep -qx "$name"; then
+            if grep -qx "$name" <<< "$ignored"; then
               skipped=$((skipped + 1))
               continue
             fi
