@@ -4,278 +4,164 @@ import os
 
 pub struct Settings {
 pub mut:
-	recursive bool   // -R
-	verbose   bool   // -v
-	changes   bool   // -c
-	reference string // --reference=FILE
+	recursive bool
+	verbose   bool
+	changes   bool
+	quiet     bool
+	reference string
 	mode      string
 	operands  []string
 }
 
-// Apply changes the mode of every operand and returns 1 if any failed.
-pub fn run(set Settings) int {
-	if set.reference != '' {
-		mode := mode_of(set.reference) or {
-			eprintln('chmod: cannot access ${set.reference}: No such file or directory')
-			return 1
-		}
-		// A reference mode is absolute, so no symbolic clause list is applied.
-		return apply_mode(int(mode), set, '')
+fn (set Settings) report(msg string) int {
+	if !set.quiet {
+		eprintln('chmod: ${msg}')
 	}
-	// The mode is validated once against a zero base before any file is
-	// touched, so an invalid mode leaves the tree alone.
-	_, ok := parse_mode(set.mode, 0)
-	if !ok {
-		eprintln('chmod: invalid mode: ‘${set.mode}’')
-		eprintln("Try 'chmod --help' for more information.")
-		return 1
-	}
-	return apply_mode(0, set, set.mode)
+	return 1
 }
 
-fn apply_mode(bits int, set Settings, spec string) int {
-	mut failed := 0
-	for operand in set.operands {
-		if set.recursive {
-			failed += walk(operand, bits, set, spec)
-		} else {
-			failed += change(operand, bits, set, spec)
+pub fn run(set Settings) int {
+	mut reference := u32(0)
+	if set.reference != '' {
+		st := os.stat(set.reference) or {
+			return set.report("cannot access '${set.reference}': ${err}")
 		}
+		reference = u32(st.mode) & 0o7777
+	} else {
+		_, ok := parse_mode(set.mode, 0)
+		if !ok {
+			eprintln("chmod: invalid mode: '${set.mode}'")
+			return 1
+		}
+	}
+	mut mask := u32(0)
+	$if !windows {
+		mask = read_umask()
+	}
+	mut failed := 0
+	for path in set.operands {
+		failed += set.walk(path, true, reference, mask)
 	}
 	return if failed > 0 { 1 } else { 0 }
 }
 
-fn walk(path string, bits int, set Settings, spec string) int {
-	// List directory contents before changing the directory itself: a
-	// recursive mode such as 444 removes the execute bit, and without it
-	// the children are no longer reachable by path.
-	st := os.lstat(path) or {
-		return change(path, bits, set, spec)
+fn (set Settings) walk(path string, operand bool, reference u32, mask u32) int {
+	st := if operand { os.stat(path) } else { os.lstat(path) } or {
+		return set.report("cannot access '${path}': ${err}")
 	}
-	if st.get_filetype() == .directory {
-		entries := os.ls(path) or {
-			eprintln("chmod: cannot access '${path}': No such file or directory")
-			return 1
-		}
-		mut failed := 0
-		for e in entries {
-			failed += walk(os.join_path(path, e), bits, set, spec)
-		}
-		failed += change(path, bits, set, spec)
-		return failed
-	}
-	return change(path, bits, set, spec)
-}
-
-fn change(path string, bits int, set Settings, spec string) int {
-	mut old := u32(0)
-	old = current_mode(path) or {
-		eprintln("chmod: cannot access '${path}': No such file or directory")
-		return 1
-	}
-	// Symbolic clauses with + or - build on the mode the file already has,
-	// while an octal mode and the = form are absolute.
-	mut target := u32(bits)
-	if spec != '' {
-		t, ok := parse_mode(spec, old)
-		if !ok {
-			eprintln('chmod: invalid mode: ‘${spec}’')
-			return 1
-		}
-		target = t
-	}
-	if old == target {
+	if st.get_filetype() == .symbolic_link {
 		return 0
 	}
-	os.chmod(path, int(target)) or {
-		eprintln('chmod: changing permissions of ${path}: ${err}')
-		return 1
+	is_dir := st.get_filetype() == .directory
+	old := u32(st.mode) & 0o7777
+	mut target := reference
+	if set.reference == '' {
+		value, ok := resolve_mode(set.mode, old, is_dir, mask)
+		if !ok {
+			return set.report("invalid mode: '${set.mode}'")
+		}
+		target = value
 	}
-	if set.verbose {
-		eprintln("mode of '${path}' changed from ${old:04o} (${mode_string(old)}) to ${target:04o} (${mode_string(target)})")
-	}
-	return 0
-}
-
-fn mode_of(path string) !u32 {
-	st := os.lstat(path)!
-	return u32(st.mode) & 0o7777
-}
-
-// current_mode reads the permission bits and normalises them onto the
-// twelve-bit rwx model chmod works in.
-fn current_mode(path string) !u32 {
-	st := os.lstat(path)!
-	return u32(st.mode) & 0o7777
-}
-
-fn mode_string(bits u32) string {
-	mut out := ''
-	// Each of the three rwx triples sits at bits 6-8, 3-5 and 0-2.
-	for base in [6, 3, 0] {
-		r := bits & (u32(1) << u32(base + 2)) != 0
-		w := bits & (u32(1) << u32(base + 1)) != 0
-		x := bits & (u32(1) << u32(base)) != 0
-		out += if r { 'r' } else { '-' }
-		out += if w { 'w' } else { '-' }
-		out += if x { 'x' } else { '-' }
-	}
-	return out
-}
-
-// parse_mode accepts either an octal value or a symbolic clause list such as
-// u+x,go=rw. It reports failure for anything GNU would reject.
-pub fn parse_mode(spec string, base u32) (u32, bool) {
-	if spec.len > 0 && spec[0] >= `0` && spec[0] <= `7` && is_octal(spec) {
-		return parse_octal(spec)
-	}
-	return parse_symbolic(spec, base)
-}
-
-fn is_octal(s string) bool {
-	for c in s.bytes() {
-		if c < `0` || c > `7` {
-			return false
+	mut failed := 0
+	// Change children first so that removing directory search permission
+	// does not prevent access to the rest of the tree.
+	if set.recursive && is_dir {
+		entries := os.ls(path) or {
+			return set.report("cannot read directory '${path}': ${err}")
+		}
+		for name in entries {
+			failed += set.walk(os.join_path(path, name), false, reference, mask)
 		}
 	}
-	return true
+	if old != target {
+		os.chmod(path, int(target)) or {
+			return set.report("changing permissions of '${path}': ${err}")
+		}
+		if set.verbose || set.changes {
+			println("mode of '${path}' changed from ${old:04o} to ${target:04o}")
+		}
+	} else if set.verbose && !set.changes {
+		println("mode of '${path}' retained as ${old:04o}")
+	}
+	return failed
 }
 
-fn parse_octal(s string) (u32, bool) {
-	// GNU accepts one to four octal digits and pads on the left, so "64" is
-	// 064 and "1" is 001.
-	if s.len < 1 || s.len > 4 {
-		return 0, false
-	}
-	mut n := u32(0)
-	for c in s.bytes() {
-		n = n * 8 + u32(c - `0`)
-	}
-	return n & 0o7777, true
+pub fn parse_mode(spec string, base u32) (u32, bool) {
+	return resolve_mode(spec, base, false, 0)
 }
 
-// parse_symbolic applies a comma-separated list of clauses, each of the form
-// [ugoa]*[-+=][rwxXst]*, onto a starting value of zero.
-fn parse_symbolic(spec string, base u32) (u32, bool) {
+fn resolve_mode(spec string, base u32, is_dir bool, mask u32) (u32, bool) {
 	if spec == '' {
 		return 0, false
 	}
+	if spec[0].is_digit() {
+		mut n := u32(0)
+		for c in spec {
+			if c < `0` || c > `7` || n > 0o777 {
+				return 0, false
+			}
+			n = n * 8 + u32(c - `0`)
+		}
+		if is_dir && spec.len <= 4 { n |= base & 0o6000 }
+		return n, true
+	}
 	mut bits := base
 	for clause in spec.split(',') {
-		new_bits, ok := apply_clause(clause, bits)
-		if !ok {
-			return 0, false
-		}
-		bits = new_bits
-	}
-	return bits & 0o7777, true
-}
-
-// apply_clause parses one clause and folds it into bits. It returns the new
-// value and false when the clause is malformed, which is what makes chmod
-// report "invalid mode".
-fn apply_clause(clause string, bits_in u32) (u32, bool) {
-	if clause == '' {
-		return bits_in, false
-	}
-	mut bits := bits_in
-	mut i := 0
-	mut who := u32(0)
-	mut who_given := false
-	for i < clause.len {
-		c := clause[i]
-		match c {
-			`u` {
-				who |= 0o700
-				who_given = true
+		mut who := u32(0)
+		mut i := 0
+		for i < clause.len {
+			match clause[i] {
+				`u` { who |= 0o4700 }
+				`g` { who |= 0o2070 }
+				`o` { who |= 0o1007 }
+				`a` { who |= 0o7777 }
+				else { break }
 			}
-			`g` {
-				who |= 0o070
-				who_given = true
+			i++
+		}
+		if i == clause.len { return 0, false }
+		implicit := who == 0
+		if implicit { who = 0o7777 }
+		for i < clause.len {
+			op := clause[i]
+			if op !in [`+`, `-`, `=`] { return 0, false }
+			i++
+			mut perms := u32(0)
+			if i < clause.len && clause[i] in [`u`, `g`, `o`] {
+				shift := match clause[i] {
+					`u` { 6 }
+					`g` { 3 }
+					else { 0 }
+				}
+				perms = ((bits >> shift) & 7) * 0o111
+				i++
+			} else {
+				for i < clause.len && clause[i] !in [`+`, `-`, `=`] {
+					match clause[i] {
+						`r` { perms |= 0o444 }
+						`w` { perms |= 0o222 }
+						`x` { perms |= 0o111 }
+						`X` {
+							if is_dir || bits & 0o111 != 0 { perms |= 0o111 }
+						}
+						`s` { perms |= 0o6000 }
+						`t` { perms |= 0o1000 }
+						else { return 0, false }
+					}
+					i++
+				}
 			}
-			`o` {
-				who |= 0o007
-				who_given = true
-			}
-			`a` {
-				who |= 0o777
-				who_given = true
-			}
-			else {
-				break
+			perms &= who
+			if implicit { perms &= ~mask }
+			match op {
+				`+` { bits |= perms }
+				`-` { bits &= ~perms }
+				else {
+					clear := if is_dir { who & ~u32(0o6000) } else { who }
+					bits = (bits & ~clear) | perms
+				}
 			}
 		}
-		i++
-	}
-	if !who_given {
-		who = 0o777
-	}
-	if i >= clause.len {
-		return bits, false
-	}
-	op := clause[i]
-	if op != `+` && op != `-` && op != `=` {
-		return bits, false
-	}
-	i++
-	mut perms := u32(0)
-	mut any := false
-	for i < clause.len {
-		c := clause[i]
-		mut bit := u32(0)
-		match c {
-			`r` { bit = 4 }
-			`w` { bit = 2 }
-			`x` { bit = 1 }
-			`s`, `t` {
-				// Sticky and set-id bits are accepted but need the owning
-				// class to be named.
-				bit = 1
-			}
-			`X` {
-				// +X is a no-op on a regular file, so it never sets a bit
-				// here; directories would, but this model stores only the
-				// twelve bits of the target.
-				bit = 0
-			}
-			else { return bits, false }
-		}
-		if who != 0 || c != `X` {
-			any = true
-		}
-		perms |= shift_for(who, bit)
-		i++
-	}
-	if !any && op == `=` {
-		// go= clears those bits outright.
-	}
-	match op {
-		`+` {
-			bits |= perms
-		}
-		`-` {
-			bits &= ~perms
-		}
-		`=` {
-			bits = (bits & ~who) | perms
-		}
-		else {}
 	}
 	return bits, true
-}
-
-// shift_for moves a single rwx triple into the position the "who" mask
-// selects: 4 for user, 2 for group, 1 for other.
-fn shift_for(who u32, bit u32) u32 {
-	mut out := u32(0)
-	if who & 0o700 != 0 {
-		out |= bit << 6
-	}
-	if who & 0o070 != 0 {
-		out |= bit << 3
-	}
-	if who & 0o007 != 0 {
-		out |= bit
-	}
-	return out
 }

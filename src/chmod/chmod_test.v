@@ -4,30 +4,15 @@
 // Windows can actually observe is the read-only attribute.
 import common.chmod as chmodmod
 import os
+import common.testing
 
-const work_dir = os.join_path(os.temp_dir(), 'chmod_test_tree')
+const work_dir = os.join_path(testing.temp_folder, 'tree')
 
 fn make_tree() {
-	// A previous run may have left the tree read-only, and that would stop
-	// rmdir_all and the writes below, so clear it first.
-	force_writable_tree(work_dir)
-	os.rmdir_all(work_dir) or {}
 	os.mkdir_all(work_dir) or { panic('mkdir: ${err}') }
 	os.write_file(os.join_path(work_dir, 'plain.txt'), 'x') or { panic('write: ${err}') }
 	os.mkdir_all(os.join_path(work_dir, 'sub')) or { panic('mkdir sub: ${err}') }
 	os.write_file(os.join_path(work_dir, 'sub', 'nested.txt'), 'y') or { panic('write: ${err}') }
-}
-
-fn force_writable_tree(root string) {
-	entries := os.ls(root) or { return }
-	for e in entries {
-		p := os.join_path(root, e)
-		make_writable(p)
-		if os.is_dir(p) {
-			force_writable_tree(p)
-		}
-	}
-	make_writable(root)
 }
 
 fn testsuite_begin() {
@@ -80,7 +65,6 @@ fn test_parse_mode_symbolic_builds_on_the_base() {
 }
 
 fn test_parse_mode_rejects_what_gnu_rejects() {
-	// 99 is two octal digits and is accepted as 099, so it is not in this list.
 	for spec in ['999', '99999', '', 'xyz', 'u+Q', 'u;x', 'zzz', '8'] {
 		_, ok := chmodmod.parse_mode(spec, 0)
 		assert !ok, 'expected ${spec} to be rejected'
@@ -118,7 +102,7 @@ fn test_read_only_bit_follows_the_write_bits() {
 	for spec in specs {
 		// Clear the read-only bit first, otherwise a previous iteration
 		// leaves a file the next one cannot even write to.
-		make_writable(target)
+		if os.exists(target) { make_writable(target) }
 		os.write_file(target, 'x') or { panic('write: ${err}') }
 		code := chmodmod.run(chmodmod.parse_args([spec, target]))
 		assert code == 0
@@ -147,6 +131,7 @@ fn test_recursive_covers_nested_files() {
 	code := chmodmod.run(chmodmod.parse_args(['-R', '444', sub]))
 	assert code == 0
 	assert is_readonly(sub)
+	make_writable(sub)
 	assert is_readonly(nested)
 }
 

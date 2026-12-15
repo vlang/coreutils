@@ -5,7 +5,6 @@ import common
 pub fn parse_args(args []string) Settings {
 	mut s := Settings{}
 	mut operands := []string{}
-	mut mode_set := false
 
 	for i := 0; i < args.len; i++ {
 		a := args[i]
@@ -21,24 +20,17 @@ pub fn parse_args(args []string) Settings {
 			println('chmod (V coreutils) ${common.version}')
 			exit(0)
 		}
-		if a == '-' {
+		if a == '-' || !a.starts_with('-') || (operands.len == 0 && 'rwxXstugo'.contains_u8(a[1])) {
 			operands << a
-			continue
-		}
-		if !a.starts_with('-') {
-			// The mode is the first non-option operand.
-			if !mode_set {
-				s.mode = a
-				mode_set = true
-			} else {
-				operands << a
-			}
 			continue
 		}
 		if a.starts_with('--') {
 			name := a.all_before('=')
 			val := a.all_after('=')
 			has_val := a.contains('=')
+			if has_val && name != '--reference' {
+				common.exit_with_error_message('chmod', "option '${name}' does not allow an argument")
+			}
 			match name {
 				'--recursive' {
 					s.recursive = true
@@ -52,9 +44,12 @@ pub fn parse_args(args []string) Settings {
 				'--reference' {
 					v, next := take_value(args, i, val, has_val, name)
 					i = next
+					if v == '' {
+						common.exit_with_error_message('chmod', 'empty reference file name')
+					}
 					s.reference = v
 				}
-				'--silent', '--quiet' {}
+				'--silent', '--quiet' { s.quiet = true }
 				else {
 					common.exit_with_error_message('chmod', "unrecognized option '${a}'")
 				}
@@ -75,7 +70,7 @@ pub fn parse_args(args []string) Settings {
 				`c` {
 					s.changes = true
 				}
-				`f` {}
+				`f` { s.quiet = true }
 				`-` {
 					j++
 					continue
@@ -88,15 +83,15 @@ pub fn parse_args(args []string) Settings {
 		}
 	}
 
-	if !mode_set && s.reference == '' {
+	if operands.len == 0 {
 		common.exit_with_error_message('chmod', 'missing operand')
 	}
-	if operands.len == 0 {
-		if mode_set {
-			common.exit_with_error_message('chmod', 'missing operand after ‘${s.mode}’')
-		} else {
-			common.exit_with_error_message('chmod', 'missing operand')
+	if s.reference == '' {
+		s.mode = operands[0]
+		if operands.len == 1 {
+			common.exit_with_error_message('chmod', "missing operand after '${s.mode}'")
 		}
+		operands.delete(0)
 	}
 	s.operands = operands
 	return s
