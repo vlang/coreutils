@@ -62,6 +62,17 @@ if !exists('${curdir}/bin') {
 	mkdir('${curdir}/bin')!
 }
 
+// Stream buffering belongs to libc in the executed program. Build the
+// small startup hook alongside the wrapper, including on incremental builds.
+$if linux || macos {
+	helper := 'stdbuf/buffering.c'
+	lib := '${curdir}/bin/libvstdbuf.so'
+	if !exists(lib) || file_last_mod_unix(helper) >= file_last_mod_unix(lib) {
+		kind := if user_os() == 'macos' { '-dynamiclib' } else { '-shared' }
+		os.exec_or_panic([os.getenv_opt('CC') or { 'cc' }, kind, '-fPIC', '-o', lib, helper])
+	}
+}
+
 sw_total := time.new_stopwatch()
 mut compiled := 0
 mut already_compiled := 0
