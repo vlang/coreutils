@@ -5,9 +5,10 @@
 // a WSL path.
 import common.install as installmod
 import os
+import common.testing
 
 fn work_dir() string {
-	return os.join_path(os.temp_dir(), 'install_test_tree')
+	return os.join_path(testing.temp_folder, 'install_test_tree')
 }
 
 fn source_path() string {
@@ -107,8 +108,8 @@ fn test_parse_args_target_directory_is_not_a_source() {
 
 fn test_parse_args_flags() {
 	s := installmod.parse_args(['-D', '-C', '-p', '-b', '-v', 'src', 'dst'])
-	assert s.dir_flag
-	assert s.no_clobber
+	assert s.leading
+	assert s.compare
 	assert s.preserve
 	assert s.backup
 	assert s.verbose

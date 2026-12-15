@@ -29,6 +29,9 @@ pub fn parse_args(args []string) Settings {
 			name := a.all_before('=')
 			val := a.all_after('=')
 			has_val := a.contains('=')
+			if has_val && name !in ['--mode', '--target-directory'] {
+				common.exit_with_error_message('install', "unsupported option '${a}'")
+			}
 			match name {
 				'--mode' {
 					v, next := take_value(args, i, val, has_val, name)
@@ -37,22 +40,22 @@ pub fn parse_args(args []string) Settings {
 					s.mode_given = true
 				}
 				'--directory' {
-					s.dir_flag = true
+					s.directory = true
 				}
 				'--target-directory' {
 					v, next := take_value(args, i, val, has_val, name)
 					i = next
 					// -t DIRECTORY: the directory is the destination and
 					// every operand is a source.
+					if s.target_dir {
+						common.exit_with_error_message('install', 'multiple target directories specified')
+					}
 					s.target = v
 					s.target_dir = true
 				}
-				'--no-target-directory' {}
+				'--no-target-directory' { s.no_target = true }
 				'--preserve-timestamps' {
 					s.preserve = true
-				}
-				'--strip' {
-					s.strip = true
 				}
 				'--backup' {
 					s.backup = true
@@ -62,12 +65,6 @@ pub fn parse_args(args []string) Settings {
 				}
 				'--verbose' {
 					s.verbose = true
-				}
-				'--group' {
-					s.group = true
-				}
-				'--owner' {
-					s.owner = true
 				}
 				else {
 					common.exit_with_error_message('install', "unrecognized option '${a}'")
@@ -81,32 +78,24 @@ pub fn parse_args(args []string) Settings {
 			c := a[j]
 			match c {
 				`D` {
-					s.dir_flag = true
+					s.leading = true
 				}
 				`d` {
-					s.dir_flag = true
+					s.directory = true
 				}
+				`T` { s.no_target = true }
 				`C` {
-					s.no_clobber = true
+					s.compare = true
 				}
 				`c` {}
 				`p` {
 					s.preserve = true
-				}
-				`s` {
-					s.strip = true
 				}
 				`b` {
 					s.backup = true
 				}
 				`v` {
 					s.verbose = true
-				}
-				`g` {
-					s.group = true
-				}
-				`o` {
-					s.owner = true
 				}
 				`m` {
 					v, next := take_short(args, i, a, j)
@@ -119,13 +108,12 @@ pub fn parse_args(args []string) Settings {
 				`t` {
 					v, next := take_short(args, i, a, j)
 					i = next
+					if s.target_dir {
+						common.exit_with_error_message('install', 'multiple target directories specified')
+					}
 					s.target = v
 					s.target_dir = true
 					j = a.len
-					continue
-				}
-				`-` {
-					j++
 					continue
 				}
 				else {
@@ -168,17 +156,14 @@ fn print_help() {
 	println('  or:  install [OPTION]... -d DIRECTORY...')
 	println('')
 	println('  -b, --backup        make a backup of each existing destination file')
-	println('  -C                  compare each pair of source and destination files')
+	println('  -C, --compare       compare each pair of source and destination files')
 	println('  -d, --directory     treat all arguments as directory names')
 	println('  -D                  create all leading components of DEST')
-	println('  -g, --group=GROUP   set group ownership')
-	println('  -m, --mode=MODE     set permission mode (as in chmod)')
-	println('  -o, --owner=OWNER   set ownership')
+	println('  -m, --mode=MODE     set octal permission mode')
 	println('  -p, --preserve-timestamps  apply access/modification times')
-	println('  -s, --strip         strip symbol tables')
 	println('  -t, --target-directory=DIRECTORY  copy all SOURCE arguments into DIRECTORY')
 	println('  -T, --no-target-directory  treat DEST as a normal file')
-	println('  -v, --verbose       print the name of each directory as it is created')
+	println('  -v, --verbose       report files copied and directories created')
 	println('      --help        display this help and exit')
 	println('      --version     output version information and exit')
 }

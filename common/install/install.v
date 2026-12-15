@@ -1,142 +1,162 @@
 module install
 
-import common
 import os
 
 pub struct Settings {
 pub mut:
 	mode       string = '755'
 	mode_given bool
-	dir_flag   bool // -D: create leading directories
-	target_dir bool // -t: copy sources into a directory
-	no_clobber bool // -C
-	preserve   bool // -p
-	verbose    bool // -v
-	backup     bool // -b
-	dir_mode   string
+	directory  bool
+	leading    bool
+	target_dir bool
+	no_target  bool
+	preserve   bool
+	verbose    bool
+	backup     bool
 	compare    bool
-	strip      bool
-	group      bool
-	owner      bool
 	target     string
 	operands   []string
 }
 
-// run performs the copy and returns 1 if anything failed.
 pub fn run(set Settings) int {
-	bits, ok := parse_mode(set.mode)
-	if !ok {
-		eprintln('install: invalid mode ‘${set.mode}’')
+	set.install() or {
+		eprintln('install: ${err}')
 		return 1
 	}
-	mut dir_bits := u32(0o755)
-	if set.dir_mode != '' {
-		d, ok2 := parse_mode(set.dir_mode)
-		if ok2 {
-			dir_bits = d
-		}
-	}
-
-	mut sources := []string{}
-	mut dest := ''
-	if set.target_dir {
-		// install -t DIR SOURCES... : the directory came from the -t option
-		// itself, so every operand is a source.
-		if set.target == '' {
-			common.exit_with_error_message('install', 'missing file operand')
-		}
-		sources = set.operands.clone()
-		dest = set.target
-	} else if set.operands.len < 2 {
-		if set.operands.len == 1 {
-			common.exit_with_error_message('install', "missing destination file operand after '${set.operands[0]}'")
-		}
-		common.exit_with_error_message('install', 'missing file operand')
-	} else {
-		last := set.operands.len - 1
-		sources = set.operands[..last].clone()
-		dest = set.operands[last]
-	}
-
-	// More than one source is only meaningful into a directory, which is
-	// what -t asks for; GNU also accepts an existing directory as the last
-	// operand.
-	if sources.len > 1 && !set.target_dir && !os.is_dir(dest) {
-		common.exit_with_error_message('install', 'extra operand ${sources[1]}')
-	}
-
-	mut failed := 0
-	for src in sources {
-		mut target := dest
-		if set.target_dir || os.is_dir(dest) {
-			name := os.base(src)
-			target = os.join_path(dest, name)
-		}
-		if set.dir_flag {
-			parent := os.dir(target)
-			mkdir_all(parent) or {
-				eprintln('install: cannot create directory ${parent}')
-				failed++
-				continue
-			}
-			set_mode(parent, dir_bits)
-		}
-		// -C leaves an existing destination alone rather than overwriting.
-		if set.no_clobber && os.exists(target) {
-			continue
-		}
-		if set.backup && os.exists(target) {
-			rename(target, '${target}~') or {}
-		}
-		if set.verbose && os.exists(target) {
-			eprintln("removed '${target}'")
-		}
-		copy_file(src, target) or {
-			eprintln("install: cannot stat '${src}': No such file or directory")
-			failed++
-			continue
-		}
-
-		set_mode(target, bits)
-		if set.verbose {
-			eprintln("'${src}' -> '${target}'")
-		}
-	}
-	return if failed > 0 { 1 } else { 0 }
+	return 0
 }
 
-fn mkdir_all(path string) ? {
-	if path == '' {
+fn (set Settings) install() ! {
+	mode, ok := parse_mode(set.mode)
+	if !ok {
+		return error("invalid mode '${set.mode}'")
+	}
+	if set.operands.len == 0 {
+		return error('missing file operand')
+	}
+	if set.directory {
+		if set.target_dir || set.no_target || set.compare || set.preserve || set.backup {
+			return error('incompatible options with --directory')
+		}
+		for path in set.operands {
+			set.create_directories(path)!
+			os.chmod(path, int(mode))!
+		}
 		return
 	}
-	os.mkdir_all(path) or { return none }
-}
-
-fn set_mode(path string, bits u32) {
-	os.chmod(path, int(bits)) or {}
-}
-
-fn rename(from string, to string) ? {
-	os.mv(from, to) or { return none }
-}
-
-fn copy_file(src string, dst string) ? {
-	if !os.exists(src) {
-		return none
+	if set.no_target && (set.target_dir || set.operands.len != 2) {
+		return error('--no-target-directory requires a single source and destination')
 	}
-	data := read_source(src)
-	mut f := os.create(dst) or { return none }
-	f.write(data) or {
-		f.close()
-		return none
+	if set.compare && set.preserve {
+		return error('cannot combine --compare and --preserve-timestamps')
 	}
-	f.close()
+	count := if set.target_dir { set.operands.len } else { set.operands.len - 1 }
+	if count == 0 {
+		return error('missing destination file operand')
+	}
+	dest := if set.target_dir { set.target } else { set.operands.last() }
+	if dest == '' {
+		return error('empty destination')
+	}
+	if set.target_dir && set.leading {
+		set.create_directories(dest)!
+	}
+	into_dir := !set.no_target && os.is_dir(dest)
+	if (set.target_dir || count > 1) && !into_dir {
+		return error("target '${dest}' is not a directory")
+	}
+	mut failed := false
+	for src in set.operands[..count] {
+		target := if into_dir { os.join_path(dest, os.base(src)) } else { dest }
+		set.install_file(src, target, mode) or {
+			eprintln("install: '${src}' -> '${target}': ${err}")
+			failed = true
+		}
+	}
+	if failed { return error('failed to install one or more files') }
 }
 
-// read_source is a one-line wrapper so the array-returning call sits at the
-// top level of a function, where codegen handles it.
-fn read_source(path string) []u8 {
-	return os.read_file_array(path)
+fn (set Settings) create_directories(path string) ! {
+	if os.is_dir(path) { return }
+	os.mkdir_all(path, mode: 0o755)!
+	if set.verbose { println("created directory '${path}'") }
+}
+
+fn (set Settings) install_file(src string, target string, mode u32) ! {
+	st := os.stat(src)!
+	if st.get_filetype() != .regular {
+		return error('expected a regular source file')
+	}
+	if os.exists(target) && os.same_file(src, target)! {
+		return error('source and destination are the same file')
+	}
+	exists := os.exists(target) || os.is_link(target)
+	if exists {
+		dst := os.lstat(target)!
+		if dst.get_filetype() !in [.regular, .symbolic_link] {
+			return error('cannot replace a directory or special file')
+		}
+		if set.compare && dst.get_filetype() == .regular && dst.size == st.size
+			&& (u32(dst.mode) & 0o7777) == mode && same_contents(src, target)! {
+			return
+		}
+	}
+	parent := os.dir(target)
+	if set.leading { set.create_directories(parent)! }
+	// Stage in the destination directory. Finish copying and applying metadata
+	// before touching either the old destination or its backup.
+	temp, mut output := os.create_temp_file(parent)!
+	defer { os.rm(temp) or {} }
+	copy_data(src, mut output)!
+	if set.preserve { os.utime(temp, st.atime, st.mtime)! }
+	os.chmod(temp, int(mode))!
+	if set.backup && exists {
+		backup := target + '~'
+		if os.exists(backup) && os.same_file(src, backup)! {
+			return error('backup would overwrite the source')
+		}
+		os.rename(target, backup)!
+		os.rename(temp, target) or {
+			os.rename(backup, target)!
+			return err
+		}
+	} else {
+		os.rename(temp, target)!
+	}
+	if set.verbose { println("'${src}' -> '${target}'") }
+}
+
+fn copy_data(src string, mut output os.File) ! {
+	defer { output.close() }
+	mut input := os.open(src)!
+	defer { input.close() }
+	output.set_unbuffered()
+	mut buffer := []u8{len: 32768}
+	for {
+		n := input.read(mut buffer) or {
+			if err is os.Eof { break }
+			return err
+		}
+		if output.write(buffer[..n])! != n {
+			return error('short write')
+		}
+	}
+}
+
+fn same_contents(a string, b string) !bool {
+	mut left := os.open(a)!
+	defer { left.close() }
+	mut right := os.open(b)!
+	defer { right.close() }
+	mut x := []u8{len: 32768}
+	mut y := []u8{len: 32768}
+	for {
+		n := left.read(mut x) or { if err is os.Eof { 0 } else { return err } }
+		m := right.read(mut y) or { if err is os.Eof { 0 } else { return err } }
+		if n != m || x[..n] != y[..m] { return false }
+		if n == 0 { return true }
+	}
+	return false
 }
 
 // parse_mode accepts an octal mode such as 640 or 755, and reports failure for
