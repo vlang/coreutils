@@ -207,8 +207,11 @@ fn test_rounding_and_physical_sizes() ! {
 	target := path(tree_base, 'c', 't.txt')
 	args := ['-B1024', '--apparent-size', target]
 	assert os.exec([rig.executable_under_test, ...args]).output.trim_space() == line('1', target)
-	$if !windows {
-		r := os.exec([rig.executable_under_test, '-B1', target])
+	r := os.exec([rig.executable_under_test, '-B1', target])
+	$if windows || vinix {
+		assert r.exit_code == 0
+		assert r.output.trim_space() == line('1', target)
+	} $else {
 		gnu := os.exec([rig.platform_util_path, '-B1', target])
 		assert r.exit_code == 0 && gnu.exit_code == 0
 		assert r.output == gnu.output

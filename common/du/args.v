@@ -175,8 +175,8 @@ fn print_help() {
 	println('Usage: du [OPTION]... [FILE]...')
 	println('Summarize device usage of the set of FILEs, recursively for directories.')
 	println('')
-	$if windows {
-		println('On Windows all sizes are apparent sizes.')
+	$if windows || vinix {
+		println('On Windows and Vinix all sizes are apparent sizes.')
 	}
 	println('  -a, --all             write counts for all files, not just directories')
 	println('      --apparent-size   use apparent sizes, excluding directory metadata')

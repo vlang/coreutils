@@ -66,7 +66,7 @@ fn (mut walk Walk) visit(path string, depth int) u64 {
 	}
 	// GNU 9.12 excludes directory metadata from apparent size.
 	mut size := if dir { u64(0) } else { st.size }
-	$if !windows {
+	$if !windows && !vinix {
 		if !walk.set.apparent {
 			size = allocated_bytes(path) or {
 				eprintln('du: cannot access ${path}: ${reason(err)}')
