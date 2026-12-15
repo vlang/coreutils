@@ -68,7 +68,7 @@ compare against the true GNU coreutils version on the Linux-based tests first.
 |         | chroot    | Run a command with a different root directory    |         |
 | &check; | cksum     | Print CRC checksum and byte counts               | &check; |
 | &check; | comm      | Compare two sorted files line by line            | &check; |
-|         | coreutils | Multi-call program                               | &check; |
+| &check; | coreutils | Multi-call program                               | &check; |
 | &check; | cp        | Copy files and directories                       | &check; |
 | &check; | csplit    | Split a file into context-determined pieces      | &check; |
 | &check; | cut       | Print selected parts of lines                    | &check; |
@@ -146,7 +146,7 @@ compare against the true GNU coreutils version on the Linux-based tests first.
 | &check; | test      | Check file types and compare values              | &check; |
 | &check; | timeout   | Run a command with a time limit                  |         |
 | &check; | touch     | Change file timestamps                           | &check; |
-|         | tr        | Translate, squeeze, and/or delete characters     | &check; |
+| &check; | tr        | Translate, squeeze, and/or delete characters     | &check; |
 | &check; | true      | Do nothing, successfully                         | &check; |
 | &check; | truncate  | Shrink or extend the size of a file              | &check; |
 | &check; | tsort     | Topological sort                                 | &check; |

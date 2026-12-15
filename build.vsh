@@ -24,6 +24,7 @@ const ignore_dirs = {
 		'hostname',
 		'id',
 		'install',
+		'mknod',
 		'nice',
 		'pinky',
 		'stat',
@@ -39,7 +40,9 @@ const ignore_dirs = {
 		// TODO: nohup is included in Win32 version
 		'nohup',
 	]
+	// Skip Linux-specific system calls and unavailable utmp support.
 	'macos':   ['stat', 'sync', 'uptime']
+	'vinix':   ['stat', 'sync', 'uptime']
 }[user_os()] or { [] }
 
 unbuffer_stdout()

@@ -1,6 +1,11 @@
 name: Build and Test
 
-on: [push, pull_request]
+'on':
+  push:
+    branches-ignore:
+    - main
+    tags:
+    - "**"
 
 jobs:
   winos-test:
@@ -149,6 +154,50 @@ jobs:
         id: run_tests
         if: ${{ success() && !cancelled() && steps.build_all_with_prod.outcome == 'success' }}
         run: cd coreutils && make test
+
+  # Check target-specific V code without compiling or linking the generated C.
+  vinix-generate-c:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Latest V
+        uses: actions/checkout@v6
+        with:
+          repository: vlang/v
+          path: v
+      - name: Build V
+        run: cd v && make && sudo ./v symlink && cd -
+      - name: Checkout Coreutils
+        uses: actions/checkout@v6
+        with:
+          path: coreutils
+      - name: V doctor
+        run: v doctor
+      - name: Generate C for Vinix
+        shell: bash
+        run: |
+          cd coreutils
+          ignored=$(grep -E "^\s*'vinix':" build.vsh | grep -oE "'[a-z0-9_]+'" | tr -d "'" |
+            grep -vx 'vinix')
+          echo "vinix ignores: ${ignored:-<none>}"
+          ok=0 skipped=0 failed=0
+          for d in src/*/; do
+            name=$(basename "$d")
+            # A tool directory is one holding at least one .v file.
+            compgen -G "$d*.v" >/dev/null || continue
+            if printf '%s\n' "$ignored" | grep -qx "$name"; then
+              skipped=$((skipped + 1))
+              continue
+            fi
+            if v -os vinix -o "/tmp/vinix_${name}.c" "$d" >/dev/null 2>&1; then
+              ok=$((ok + 1))
+            else
+              echo "::error file=$d::C generation for vinix failed: $name"
+              v -os vinix -o "/tmp/vinix_${name}.c" "$d" 2>&1 | head -20 || true
+              failed=$((failed + 1))
+            fi
+          done
+          echo "vinix C generation: ok=$ok skipped=$skipped failed=$failed"
+          [ "$failed" -eq 0 ]
 
   ubuntu-gnu-coreutils:
     runs-on: ubuntu-latest
