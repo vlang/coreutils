@@ -1,18 +1,4 @@
-// No TestRig here: uutils 0.0.17 ships no nice for Windows, so GNU 9.4 through
-// WSL is the reference, and the exit statuses were compared case by case there.
 import common.nice as nicemod
-import os
-
-const work_dir = os.join_path(os.temp_dir(), 'nice_test_tree')
-
-fn testsuite_begin() {
-	os.rmdir_all(work_dir) or {}
-	os.mkdir_all(work_dir) or { panic('mkdir: ${err}') }
-}
-
-fn testsuite_end() {
-	os.rmdir_all(work_dir) or {}
-}
 
 fn test_parse_args_a_bare_number_is_the_command() {
 	// "nice 5" must treat 5 as the command, not an adjustment, which is why

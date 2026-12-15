@@ -1,7 +1,6 @@
 module nice
 
 import common
-import os
 
 // Exit codes GNU uses, which are distinct from the command's own status and
 // from one another: nice's own failures are 125, a command that exists but
@@ -12,7 +11,7 @@ const exit_not_found = 127
 
 pub struct Settings {
 pub mut:
-	adjustment       int
+	adjustment       int = 10
 	adjustment_given bool
 	command          []string
 }
@@ -26,51 +25,20 @@ pub fn run(set Settings) int {
 			eprintln("Try 'nice --help' for more information.")
 			return exit_invalid
 		}
-		println('${current_niceness()}')
-		return 0
 	}
-
-	// The adjustment is validated but not applied, because there is no
-	// per-process niceness on Windows; see the module comment.
-	if set.adjustment_given {
-		// Deliberately empty: see setpriority below.
+	$if windows {
+		eprintln('nice: process niceness is not supported on Windows')
+		return exit_invalid
+	} $else {
+		return run_unix(set)
 	}
-
-	mut program := set.command[0]
-	mut resolved := program
-	if !program.contains('/') && !program.contains('\\') {
-		// A bare name is looked up on PATH, which is what a shell would do.
-		abs := os.find_abs_path_of_executable(program) or { '' }
-		if abs == '' {
-			eprintln("nice: '${program}': No such file or directory")
-			return exit_not_found
-		}
-		resolved = abs
-	} else if !os.exists(resolved) {
-		eprintln("nice: '${program}': No such file or directory")
-		return exit_not_found
-	}
-
-	mut p := os.new_process(resolved)
-	p.set_args(set.command[1..])
-	p.run()
-	p.wait()
-	code := p.code
-	p.close()
-	return code
 }
 
-// current_niceness reads the niceness of this process. V exposes no getpriority
-// binding, so 0 is reported, which is the default on both platforms.
-fn current_niceness() int {
-	return 0
-}
-
-// setpriority is where the adjustment would land. It is a no-op here: Windows
-// has priority classes rather than a POSIX niceness, and mapping one onto the
-// other would silently change semantics the caller did not ask for.
-fn setpriority(adjustment int) ? {
-	_ = adjustment
+@[noreturn]
+fn usage_error(message string) {
+	eprintln('nice: ${message}')
+	eprintln("Try 'nice --help' for more information.")
+	exit(exit_invalid)
 }
 
 pub fn parse_args(args []string) Settings {
@@ -91,7 +59,7 @@ pub fn parse_args(args []string) Settings {
 			return s
 		}
 
-		if a.starts_with('--') {
+		if a.starts_with('--') && !is_number(a[1..]) {
 			name := a.all_before('=')
 			val := a.all_after('=')
 			has_val := a.contains('=')
@@ -114,7 +82,7 @@ pub fn parse_args(args []string) Settings {
 					exit(0)
 				}
 				else {
-					common.exit_with_error_message('nice', "unrecognized option '${a}'")
+					usage_error("unrecognized option '${a}'")
 				}
 			}
 			continue
@@ -125,7 +93,7 @@ pub fn parse_args(args []string) Settings {
 			rest := a[2..]
 			if rest == '' {
 				if i + 1 >= args.len {
-					common.exit_with_error_message('nice', "option requires an argument -- 'n'")
+					usage_error("option requires an argument -- 'n'")
 				}
 				i++
 				s.adjustment = parse_adjustment(args[i])
@@ -142,14 +110,14 @@ pub fn parse_args(args []string) Settings {
 			i++
 			continue
 		}
-		common.exit_with_error_message('nice', "invalid option -- '${a[1].ascii_str()}'")
+		usage_error("invalid option -- '${a[1].ascii_str()}'")
 	}
 
 	return s
 }
 
-// parse_adjustment accepts an optionally signed decimal. GNU accepts -n 999
-// without clamping, so the range is not checked here either.
+// Beyond the full priority range further digits cannot change the result.
+// Still validate them, without overflowing an int.
 fn parse_adjustment(v string) int {
 	if v == '' {
 		die_invalid(v)
@@ -171,7 +139,9 @@ fn parse_adjustment(v string) int {
 		if c < `0` || c > `9` {
 			die_invalid(v)
 		}
-		n = n * 10 + int(c - `0`)
+		if n < 40 {
+			n = n * 10 + int(c - `0`)
+		}
 	}
 	return if negative { -n } else { n }
 }
@@ -207,7 +177,7 @@ fn take_value(args []string, i int, inline_val string, has_val bool, name string
 		return inline_val, i
 	}
 	if i + 1 >= args.len {
-		common.exit_with_error_message('nice', "option '${name}' requires an argument")
+		usage_error("option '${name}' requires an argument")
 	}
 	return args[i + 1], i + 1
 }
