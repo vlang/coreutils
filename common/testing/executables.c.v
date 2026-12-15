@@ -1,6 +1,7 @@
 module testing
 
 import os
+import common
 
 const prepared_executables = &PreparedExecutables{}
 
@@ -31,7 +32,16 @@ pub fn prepare_executable(tool_name string) string {
 	tool_source_folder := os.join_path(@VMODROOT, 'src', tool_name)
 	tool_executable_path := os.join_path(os.cache_dir(), '${tool_name}.exe')
 	os.rm(tool_executable_path) or {}
-	compilation_cmd := '${@VEXE} -cg -o ${tool_executable_path} ${tool_source_folder}'
+	mut tool_source := tool_source_folder
+	if tool_name in common.multicall_tools {
+		// The tool was converted for the multicall: its directory has no
+		// `fn main`, so `v -o exe src/<tool>` fails. Build the multicall
+		// source instead, keeping the output named after the tool: dispatch
+		// is by argv[0], so a binary called `<tool>.exe` runs `<tool>` with
+		// no sub-command, and the tests keep invoking one path per tool.
+		tool_source = os.join_path(@VMODROOT, 'src', 'multicall')
+	}
+	compilation_cmd := '${@VEXE} -cg -o ${tool_executable_path} ${tool_source}'
 	$if debug {
 		eprintln('>> compiling with: `${compilation_cmd}`')
 	}
