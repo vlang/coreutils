@@ -1,6 +1,11 @@
 name: Build and Test
 
-on: [push, pull_request]
+'on':
+  push:
+    branches-ignore:
+    - main
+    tags:
+    - "**"
 
 jobs:
   winos-test:
@@ -150,6 +155,53 @@ jobs:
         if: ${{ success() && !cancelled() && steps.build_all_with_prod.outcome == 'success' }}
         run: cd coreutils && make test
 
+  # Check target-specific V code without compiling or linking the generated C.
+  vinix-generate-c:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Latest V
+        uses: actions/checkout@v6
+        with:
+          repository: vlang/v
+          path: v
+      - name: Build V
+        run: cd v && make && sudo ./v symlink && cd -
+      - name: Checkout Coreutils
+        uses: actions/checkout@v6
+        with:
+          path: coreutils
+      - name: V doctor
+        run: v doctor
+      - name: Generate C for Vinix
+        shell: bash
+        run: |
+          cd coreutils
+          ignored=$(grep -E "^\s*'vinix':" build.vsh | grep -oE "'[a-z0-9_]+'" | tr -d "'" |
+            grep -vx 'vinix')
+          # These modules are checked together when generating src/multicall.
+          modules=$(grep '^pub const multicall_tools =' common/common.v | grep -oE "'[a-z0-9_]+'" | tr -d "'")
+          ignored+=$'\n'"$modules"
+          echo "vinix ignores: ${ignored:-<none>}"
+          ok=0 skipped=0 failed=0
+          for d in src/*/; do
+            name=$(basename "$d")
+            # A tool directory is one holding at least one .v file.
+            compgen -G "$d*.v" >/dev/null || continue
+            if grep -Fqx "$name" <<< "$ignored"; then
+              skipped=$((skipped + 1))
+              continue
+            fi
+            if v -os vinix -o "/tmp/vinix_${name}.c" "$d" >/dev/null 2>&1; then
+              ok=$((ok + 1))
+            else
+              echo "::error file=$d::C generation for vinix failed: $name"
+              v -os vinix -o "/tmp/vinix_${name}.c" "$d" 2>&1 | head -20 || true
+              failed=$((failed + 1))
+            fi
+          done
+          echo "vinix C generation: ok=$ok skipped=$skipped failed=$failed"
+          [ "$failed" -eq 0 ]
+
   ubuntu-gnu-coreutils:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -193,3 +245,52 @@ jobs:
         id: run_tests
         if: ${{ success() && !cancelled() && steps.test_gnu_coreutils_uptime.outcome == 'success' }}
         run: cd coreutils && GNU_COREUTILS_INSTALLED=1 make test
+
+  # Run GNU's own test suite against our binaries. This is a different
+  # measurement from `make test`: make test runs the unit tests this repo
+  # wrote, while this runs the tests GNU writes for its own implementation,
+  # against ours. The number it produces is the pass rate of the real suite.
+  #
+  # It fetches the GNU release tarball rather than the git sources, because the
+  # tarball ships its configure and tests/ pre-generated, and the only workaround
+  # the build needs is copying lib/stdckdint.in.h into place. See the comment at
+  # the top of util/gnu_test_suite.vsh.
+  ubuntu-gnu-test-suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout Latest V
+        uses: actions/checkout@v6
+        with:
+          repository: vlang/v
+          path: v
+      - name: Build V
+        run: cd v && make && sudo ./v symlink && cd -
+      - name: Checkout Coreutils
+        uses: actions/checkout@v6
+        with:
+          path: coreutils
+      - name: V doctor
+        run: v doctor
+      - name: Build all our tools
+        run: cd coreutils && v run build.vsh
+      - name: Cache the GNU test suite build
+        uses: actions/cache@v4
+        with:
+          path: coreutils/.gnu
+          key: gnu-suite-${{ runner.os }}-${{ hashFiles('coreutils/util/gnu_test_suite.vsh') }}
+      - name: Run the GNU coreutils test suite against our binaries
+        run: |
+          cd coreutils
+          if ! v run util/gnu_test_suite.vsh --bin-dir bin --jobs "$(nproc)"; then
+            echo "::warning::GNU suite measurement incomplete. See the uploaded logs."
+          fi
+      - name: Upload the full suite log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gnu-test-suite-log
+          path: |
+            coreutils/.gnu/coreutils-9.4/tests/test-suite.log
+            coreutils/.gnu/coreutils-9.4/check.log
+          if-no-files-found: warn

@@ -68,12 +68,12 @@ compare against the true GNU coreutils version on the Linux-based tests first.
 |         | chroot    | Run a command with a different root directory    |         |
 | &check; | cksum     | Print CRC checksum and byte counts               | &check; |
 | &check; | comm      | Compare two sorted files line by line            | &check; |
-|         | coreutils | Multi-call program                               | &check; |
+| &check; | coreutils | Multi-call program                               | &check; |
 | &check; | cp        | Copy files and directories                       | &check; |
 | &check; | csplit    | Split a file into context-determined pieces      | &check; |
 | &check; | cut       | Print selected parts of lines                    | &check; |
 |         | date      | Print or set system date and time                | &check; |
-|         | dd        | Convert and copy a file                          | &check; |
+| &check; | dd        | Convert and copy a file                          | &check; |
 | &check; | df        | Report file system disk space usage              |         |
 |         | dir       | Briefly list directory contents                  |         |
 | &check; | dircolors | Color setup for ls                               | &check; |
@@ -114,7 +114,7 @@ compare against the true GNU coreutils version on the Linux-based tests first.
 | &check; | paste     | Merge lines of files                             | &check; |
 | &check; | pathchk   | Check file name validity and portability         | &check; |
 |         | pinky     | Lightweight finger                               |         |
-|         | pr        | Paginate or columnate files for printing         | &check; |
+| &check; | pr        | Paginate or columnate files for printing         | &check; |
 | &check; | printenv  | Print all or some environment variables          | &check; |
 | &check; | printf    | Format and print data                            | &check; |
 |         | ptx       | Produce permuted indexes                         | &check; |
@@ -146,7 +146,7 @@ compare against the true GNU coreutils version on the Linux-based tests first.
 | &check; | test      | Check file types and compare values              | &check; |
 | &check; | timeout   | Run a command with a time limit                  |         |
 | &check; | touch     | Change file timestamps                           | &check; |
-|         | tr        | Translate, squeeze, and/or delete characters     | &check; |
+| &check; | tr        | Translate, squeeze, and/or delete characters     | &check; |
 | &check; | true      | Do nothing, successfully                         | &check; |
 | &check; | truncate  | Shrink or extend the size of a file              | &check; |
 | &check; | tsort     | Topological sort                                 | &check; |

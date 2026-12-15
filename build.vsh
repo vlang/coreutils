@@ -4,6 +4,7 @@ import time
 import runtime
 import flag
 import os
+import common
 
 struct Config {
 	jobs int @[long: cpus; short: 'j']
@@ -11,8 +12,7 @@ struct Config {
 
 const ignore_dirs = {
 	'windows': [
-		// avoid *nix-dependent utils; the following are excluded
-		// from Win32 GNU coreutils 8.32:
+		// these need POSIX APIs Windows does not expose
 		'arch',
 		'chgrp',
 		'chmod',
@@ -25,26 +25,72 @@ const ignore_dirs = {
 		'hostname',
 		'id',
 		'install',
-		'ls',
+		'mknod',
 		'nice',
 		'pinky',
 		'stat',
 		'stdbuf',
 		'stty',
 		'sync',
-		'timeout',
 		'tty',
 		'vdir',
-		// The following are excluded because utmp-dependent
-		// (and also not part of Win32 GNU coreutils):
+		// these are utmp-dependent (and also not part of Win32 GNU coreutils)
 		'uptime',
 		'users',
 		'who',
 		// TODO: nohup is included in Win32 version
 		'nohup',
 	]
+	// Skip Linux-specific system calls and unavailable utmp support.
 	'macos':   ['stat', 'sync', 'uptime']
+	'vinix':   ['stat', 'sync', 'uptime']
 }[user_os()] or { [] }
+
+// link_or_copy points link_path at the multicall binary. A hard link keeps
+// one executable on disk, so a rebuild updates every tool at once; where the
+// platform or filesystem does not allow one, a copy does the same job.
+//
+// Removal and retries are inside, not at the call site: on Windows a freshly
+// built exe can be briefly locked by antivirus/indexer, and both link (target
+// exists) and CopyFile then fail with code 32 (sharing violation). Removing
+// first and retrying briefly rides that out instead of panicking the build.
+fn link_or_copy(src string, dst string) ! {
+	mut last_err := error('could not link or copy ${src} to ${dst}')
+	for _ in 0 .. 50 {
+		rm(dst) or {}
+		os.link(src, dst) or {
+			os.cp(src, dst) or {
+				last_err = err
+				time.sleep(100 * time.millisecond)
+				continue
+			}
+		}
+		return
+	}
+	return last_err
+}
+
+// build_multicall compiles the single binary that implements the converted
+// tools, then links another name to it for each of them. Hard links rather than
+// copies, so there is one executable on disk and a rebuild updates every tool at
+// once. This is what GNU's --enable-single-binary=hardlinks does and what
+// busybox ships.
+fn build_multicall(curdir string, vargs []string) ! {
+	exe_name := if user_os() == 'windows' { 'multicall.exe' } else { 'multicall' }
+	mc_exe := '${curdir}/bin/${exe_name}'
+
+	mut cmd := [@VEXE, '-Wimpure-v']
+	cmd << vargs
+	cmd << ['-o', mc_exe, './src/multicall']
+	println('> building the multicall binary ${exe_name}')
+	os.exec_or_panic(cmd)
+	for tool in common.multicall_tools {
+		link_name := if user_os() == 'windows' { '${tool}.exe' } else { tool }
+		link_path := '${curdir}/bin/${link_name}'
+		link_or_copy(mc_exe, link_path)!
+	}
+	println('> Linked ${common.multicall_tools.len} tools to ${exe_name}: ${common.multicall_tools.join(', ')}')
+}
 
 unbuffer_stdout()
 
@@ -69,6 +115,12 @@ mut dirs_to_compile := []string{}
 
 for dir in dirs {
 	if dir in ignore_dirs {
+		continue
+	}
+	// A tool implemented inside the multicall binary has no main of its own, so
+	// compiling it on its own would fail. It is handled after the individually
+	// compiled tools, by linking its name to the multicall binary.
+	if dir == 'multicall' || dir in common.multicall_tools {
 		continue
 	}
 	if !ls(dir)!.any(it.ends_with('.v')) {
@@ -138,3 +190,7 @@ print_ch.close()
 compiled = dirs_to_compile.len
 println('> Compiled: ${compiled:3} tools in ${sw_total.elapsed().milliseconds()}ms. Already compiled and skipped: ${already_compiled} . All folders: ${dirs.len} .')
 chdir(curdir)!
+
+if common.multicall_tools.len > 0 {
+	build_multicall(curdir, vargs) or { panic(err) }
+}

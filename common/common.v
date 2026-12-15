@@ -3,6 +3,9 @@ module common
 import flag
 import os
 
+// Both the collective build and the test harness use the same list. Keep in sync with src/multicall/main.v.
+pub const multicall_tools = ['arch', 'hostid', 'logname', 'pwd', 'true', 'tty', 'whoami', 'yes']
+
 pub const version = '0.0.1'
 pub const err_programming_error = 0x7c
 pub const err_not_implemented = 0x7d
@@ -76,6 +79,18 @@ pub fn (app CoreutilInfo) quit(detail CoreutilExitDetail) {
 		eprintln("Try '${app.name} --help' for more information.")
 	}
 	exit(detail.return_code)
+}
+
+// quit_status reports the same failure as quit, but returns the status instead
+// of exiting. A tool needs this when it runs inside the multicall binary, where
+// exit() would end the whole process and take every other tool with it.
+// It is additive, so the tools that still call quit() are unaffected.
+pub fn (app CoreutilInfo) quit_status(detail CoreutilExitDetail) int {
+	eprintln('${app.name}: ${detail.message}')
+	if detail.show_help_advice {
+		eprintln("Try '${app.name} --help' for more information.")
+	}
+	return detail.return_code
 }
 
 // strip_error_code_from_msg strips the final semicolon and code
