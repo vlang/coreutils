@@ -1,11 +1,14 @@
 // Compiled on its own by `v test src/pr/`, so the logic lives in common/pr.
 import common.pr as prmod
 import os
+import common.testing
+
+const binary = testing.prepare_executable('pr')
 
 const input_content = 'one two three four five\nsix seven eight\n'
 
 fn work_dir() string {
-	return os.join_path(os.temp_dir(), 'pr_test_tree')
+	return os.join_path(testing.temp_folder, 'pr_test_tree')
 }
 
 fn input_path() string {
@@ -25,22 +28,22 @@ fn testsuite_end() {
 fn run_pr(args []string) string {
 	mut files := [][]u8{}
 	files << os.read_file_array(input_path())
-	return prmod.run(prmod.parse_args(args), files)
+	return prmod.run(prmod.parse_args(['-t', ...args]), files)
 }
 
-fn test_no_options_passes_through() {
-	assert run_pr([]) == 'one two three four five\nsix seven eight'
+fn test_omit_header_passes_through() {
+	assert run_pr([]) == 'one two three four five\nsix seven eight\n'
 }
 
 fn test_number_lines() {
 	out := run_pr(['-n'])
-	assert out == '    1\tone two three four five\n    2\tsix seven eight'
+	assert out == '    1\tone two three four five\n    2\tsix seven eight\n'
 }
 
 fn test_number_and_double_space() {
 	// -d follows every line with a blank, including the last one.
 	out := run_pr(['-n', '-d'])
-	assert out == '    1\tone two three four five\n\n    2\tsix seven eight\n'
+	assert out == '    1\tone two three four five\n\n    2\tsix seven eight\n\n'
 }
 
 fn test_first_line_number() {
@@ -50,7 +53,7 @@ fn test_first_line_number() {
 
 fn test_indent() {
 	out := run_pr(['-o', '4'])
-	assert out == '    one two three four five\n    six seven eight'
+	assert out == '    one two three four five\n    six seven eight\n'
 }
 
 fn test_parse_args_defaults() {
@@ -110,5 +113,35 @@ fn test_trailing_newline_is_a_terminator_not_a_line() {
 	// last output line is the final line of content rather than a blank.
 	out := run_pr(['-n'])
 	assert !out.ends_with('\n\n')
-	assert out.ends_with('six seven eight')
+	assert out.ends_with('six seven eight\n')
+}
+
+fn test_real_stdin() {
+	for args in [['-t'], ['-t', '-']] {
+		mut p := os.new_process(binary)
+		p.set_args(args)
+		p.set_redirect_stdio()
+		p.set_stdin_path(input_path())
+		p.wait()
+		assert p.code == 0
+		assert p.stdout_slurp().replace('\r\n', '\n') == input_content
+		p.close()
+	}
+}
+
+fn test_cli() {
+	assert os.exec([binary, '--help']).output.contains('Usage: pr')
+	assert os.exec([binary, '-J', input_path()]).exit_code != 0
+	path := os.join_path(work_dir(), 'page')
+	os.write_file(path, '')!
+	assert os.exec([binary, '-t', path]).output == ''
+	os.write_file(path, '1\n2\n3\n4\n5\n')!
+	pages := os.exec([binary, '-l12', '-h', 'Title', path])
+	assert pages.exit_code == 0
+	assert pages.output.count('Title') == 3
+	assert pages.output.contains('Page 3')
+	assert pages.output.count('\n') == 36
+	assert os.exec([binary, '-2t', '-s:', path]).output.split_into_lines() == ['1:4', '2:5', '3']
+	assert os.exec([binary, '-2ta', '-s:', path]).output.split_into_lines() == ['1:2', '3:4', '5']
+	assert os.exec([binary, '-mt', '-s:', path, path]).output.starts_with('1:1')
 }
