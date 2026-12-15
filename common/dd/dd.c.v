@@ -25,7 +25,7 @@ fn open_file(name string, flags int, default_fd int) !int {
 	$if windows {
 		mode |= C.O_BINARY
 	}
-	if name == '' || name == '-' {
+	if name == '' {
 		$if windows {
 			if C._setmode(default_fd, C.O_BINARY) < 0 {
 				return os.error_posix()
@@ -53,7 +53,7 @@ fn output_file(s Settings, offset u64) !int {
 	}
 	fd := open_file(s.ofile, flags, 1)!
 	if offset != 0 {
-		position_output(fd, offset, s.ofile !in ['', '-'] && !s.conv_has('notrunc')) or {
+		position_output(fd, offset, s.ofile != '' && !s.conv_has('notrunc')) or {
 			C.close(fd)
 			return err
 		}

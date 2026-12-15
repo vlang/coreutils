@@ -20,6 +20,9 @@ pub fn parse_args(args []string) Settings {
 		}
 		name := a[..eq]
 		value := a[eq + 1..]
+		if name in ['if', 'of'] && value == '' {
+			common.exit_with_error_message('dd', 'empty file name for ${name}')
+		}
 		match name {
 			'if' { s.ifile = value }
 			'of' { s.ofile = value }

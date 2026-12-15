@@ -204,3 +204,13 @@ fn test_partial_record_counts() {
 	r := run_dd(['if=' + input_path, 'ibs=4', 'obs=3', 'status=noxfer'])
 	assert r.stderr.replace('\r', '') == '2+1 records in\n3+1 records out\n'
 }
+
+fn test_literal_file_operands() ! {
+	dest := os.join_path(rig.temp_dir, 'dest2')
+	os.write_file(dest, 'unchanged')!
+	assert run_dd(['if=', 'of=' + dest]).code != 0
+	assert os.read_file(dest)! == 'unchanged'
+	assert run_dd(['if=' + input_path, 'of=']).code != 0
+	assert run_dd(['if=' + input_path, 'of=-']).code == 0
+	assert run_dd(['if=-']).stdout == input_content
+}
