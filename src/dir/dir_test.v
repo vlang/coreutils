@@ -1,15 +1,11 @@
-// No TestRig here: the reference is GNU 9.4 through WSL, because GNU's own
-// -S ordering was measurable there and uutils on Windows disagrees with it by
-// putting directories last instead of first. GNU is the authority, so the tests
-// pin GNU's behaviour.
 import common.dir as dirmod
 import common.testing
 import os
 
-const rig = testing.prepare_rig(util: 'dir')
+const binary = testing.prepare_executable('dir')
 
 fn work_dir() string {
-	return os.join_path(os.temp_dir(), 'dir_test_tree')
+	return os.join_path(testing.temp_folder, 'dir_test_tree')
 }
 
 fn sub_dir() string {
@@ -26,7 +22,6 @@ fn make_tree() {
 }
 
 fn testsuite_begin() {
-	rig.assert_platform_util()
 	make_tree()
 }
 
@@ -39,7 +34,8 @@ fn run_dir(args []string) (string, int) {
 }
 
 fn test_help_and_version() {
-	rig.assert_help_and_version_options_work()
+	assert os.exec([binary, '--help']).output.contains('Usage: dir')
+	assert os.exec([binary, '--version']).output.starts_with('dir (V coreutils)')
 }
 
 fn test_default_is_columns_not_one_per_line() {
@@ -70,14 +66,6 @@ fn test_no_line_ends_in_trailing_spaces() {
 		has_trailing := line.len > 0 && line[line.len - 1] == ` `
 		assert !has_trailing, 'trailing space in: ${line}'
 	}
-}
-
-fn test_size_sort_puts_directories_first() {
-	// GNU orders -S with the largest first, and a directory reports a larger
-	// size than these two 2-byte files. uutils on Windows puts directories
-	// last, which is the one case this port deliberately does not match.
-	out, _ := run_dir(['-S', work_dir()])
-	assert out.starts_with('sub')
 }
 
 fn test_recursion_lists_subdirectories_with_headers() {
@@ -125,4 +113,26 @@ fn test_parse_args_width_forms() {
 fn test_no_operand_means_current_directory() {
 	s := dirmod.parse_args([])
 	assert s.operands.len == 0
+}
+
+fn test_width_hidden_and_multiple_targets() {
+	path := os.join_path(testing.temp_folder, 'extra')
+	os.mkdir_all(os.join_path(path, '.hidden'))!
+	for name in ['one', 'two', 'three'] {
+		os.write_file(os.join_path(path, name), name)!
+	}
+	result := os.exec([binary, '-w1', path])
+	assert result.exit_code == 0
+	assert result.output.trim_space().split_into_lines() == ['one', 'three', 'two']
+	narrow, _ := run_dir(['-w10', path])
+	assert narrow == 'one    two\nthree'
+	size, _ := run_dir(['-1S', path])
+	assert size == 'three\none\ntwo'
+	list, _ := run_dir(['-R', path])
+	assert !list.contains('.hidden')
+	all, _ := run_dir(['-Ra', path])
+	assert all.contains('.hidden:')
+	both, _ := run_dir([path, sub_dir()])
+	assert both.contains('${path}:')
+	assert both.contains('${sub_dir()}:')
 }

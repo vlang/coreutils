@@ -17,96 +17,114 @@ pub mut:
 	operands     []string
 }
 
-pub enum SortKey {
-	name // dir's only true sort: alphabetical
-	time // -t: newest first
-	size // -S: largest first
-}
-
-// run lists the operands and returns the formatted output, along with the
-// exit status, because a path that cannot be accessed is a failure and GNU
-// exits 2 for it.
 pub fn run(set Settings) (string, int) {
 	mut out := []string{}
-	mut targets := set.operands.clone()
-	if targets.len == 0 {
-		targets = ['.']
-	}
-	mut failed := false
-
+	targets := if set.operands.len == 0 { ['.'] } else { set.operands }
+	mut status := 0
+	mut files := []string{}
+	mut dirs := []string{}
 	for target in targets {
 		st := os.lstat(target) or {
-			eprintln('dir: cannot access ${quoted(target)}: No such file or directory')
-			failed = true
+			eprintln('dir: cannot access "${target}": ${common.strip_error_code_from_msg(err.msg())}')
+			status = 2
 			continue
 		}
 		if st.get_filetype() == .directory {
-			list_directory(mut out, target, set, true)
+			dirs << target
 		} else {
-			out << target
+			files << target
 		}
 	}
-	if failed {
-		return out.join('\n'), 2
+	if files.len > 0 {
+		out << render(sorted_names(files, '', set), set)
 	}
-	return out.join('\n'), 0
+	for path in sorted_names(dirs, '', set) {
+		if !list_directory(mut out, path, set, targets.len > 1 || set.recursive) {
+			status = 2
+		}
+	}
+	return out.join('\n'), status
 }
 
-fn quoted(s string) string {
-	return "'${s}'"
-}
-
-fn list_directory(mut out []string, path string, set Settings, is_root bool) {
+fn list_directory(mut out []string, path string, set Settings, label bool) bool {
 	entries := os.ls(path) or {
-		return
+		eprintln('dir: cannot open directory "${path}": ${common.strip_error_code_from_msg(err.msg())}')
+		return false
 	}
-	mut names := []string{}
+	mut names := entries.filter(set.all || !it.starts_with('.'))
 	if set.all {
-		// GNU lists . and .. first under -a, and os.ls omits them.
-		names << '.'
-		names << '..'
-	}
-	for e in entries {
-		names << e
+		names << ['.', '..']
 	}
 	names = sorted_names(names, path, set)
-
-	if set.recursive && !is_root {
-		out << ''
-	}
-	if set.recursive {
+	if label {
+		if out.len > 0 {
+			out << ''
+		}
 		out << '${path}:'
 	}
-	out << render(names, set)
-
-	// -R descends into each subdirectory after its parent has been listed.
-	if !set.recursive {
-		return
+	if names.len > 0 {
+		out << render(names, set)
 	}
+	if !set.recursive {
+		return true
+	}
+	mut ok := true
 	for name in names {
 		if name == '.' || name == '..' {
 			continue
 		}
 		child := os.join_path(path, name)
-		st := os.lstat(child) or { continue }
-		if st.get_filetype() == .directory {
-			list_directory(mut out, child, set, false)
+		st := os.lstat(child) or {
+			eprintln('dir: cannot access "${child}": ${common.strip_error_code_from_msg(err.msg())}')
+			ok = false
+			continue
+		}
+		if st.get_filetype() == .directory && !list_directory(mut out, child, set, true) {
+			ok = false
 		}
 	}
+	return ok
 }
 
-// render lays the names out. The default is columns across the line, which is
-// GNU's -C behaviour when the output is not a terminal; -1 gives one per line.
-// Each cell is padded to the width of the widest entry in its column plus two
-// spaces, and the final column carries no padding, so no line ends in spaces.
+// Try vertical columns, reducing the column count until the padded widths fit.
 fn render(names []string, set Settings) string {
 	if set.one_per_line {
 		return names.join('\n')
 	}
-	if names.len == 0 {
-		return ''
+	if set.width == 0 {
+		return names.join('  ')
 	}
-	return names.join('  ')
+	mut cols := if names.len < set.width / 3 + 1 { names.len } else { set.width / 3 + 1 }
+	for cols > 1 {
+		rows := (names.len + cols - 1) / cols
+		cols = (names.len + rows - 1) / rows
+		mut widths := []int{len: cols}
+		mut total := 2 * (cols - 1)
+		for i, name in names {
+			col := i / rows
+			width := name.runes().len
+			if width > widths[col] {
+				total += width - widths[col]
+				widths[col] = width
+			}
+		}
+		if total <= set.width {
+			mut lines := []string{}
+			for row in 0 .. rows {
+				mut line := ''
+				for i := row; i < names.len; i += rows {
+					line += names[i]
+					if i + rows < names.len {
+						line += ' '.repeat(widths[i / rows] + 2 - names[i].runes().len)
+					}
+				}
+				lines << line
+			}
+			return lines.join('\n')
+		}
+		cols--
+	}
+	return names.join('\n')
 }
 
 struct Entry {
@@ -122,15 +140,12 @@ fn sorted_names(names []string, path string, set Settings) []string {
 	for n in names {
 		entries << Entry{
 			name: n
-			path: os.join_path(path, n)
+			path: if path == '' { n } else { os.join_path(path, n) }
 		}
 	}
 
 	if set.by_time {
 		entries.sort_with_compare(fn (a &Entry, b &Entry) int {
-			if a.name == '.' || a.name == '..' || b.name == '.' || b.name == '..' {
-				return 0
-			}
 			ma := mtime_of(a.path)
 			mb := mtime_of(b.path)
 			if ma > mb {
@@ -143,9 +158,6 @@ fn sorted_names(names []string, path string, set Settings) []string {
 		})
 	} else if set.by_size {
 		entries.sort_with_compare(fn (a &Entry, b &Entry) int {
-			if a.name == '.' || a.name == '..' || b.name == '.' || b.name == '..' {
-				return 0
-			}
 			sa := size_of(a.path)
 			sb := size_of(b.path)
 			if sa > sb {
@@ -232,7 +244,6 @@ pub fn parse_args(args []string) Settings {
 			match name {
 				'--all' { s.all = true }
 				'--recursive' { s.recursive = true }
-				'--color', '--color=always', '--color=auto' {}
 				'--width' {
 					v, next := take_value(args, i, val, has_val, name)
 					i = next
@@ -252,10 +263,19 @@ pub fn parse_args(args []string) Settings {
 			match c {
 				`a` { s.all = true }
 				`R` { s.recursive = true }
-				`C` { s.columns = true }
+				`C` {
+					s.columns = true
+					s.one_per_line = false
+				}
 				`1` { s.one_per_line = true }
-				`t` { s.by_time = true }
-				`S` { s.by_size = true }
+				`t` {
+					s.by_time = true
+					s.by_size = false
+				}
+				`S` {
+					s.by_size = true
+					s.by_time = false
+				}
 				`r` { s.reverse = true }
 				`w` {
 					v, next := take_short(args, i, a, j)
@@ -282,17 +302,18 @@ pub fn parse_args(args []string) Settings {
 }
 
 fn width_value(v string) int {
-	mut n := 0
+	mut n := i64(0)
 	for c in v.bytes() {
 		if c < `0` || c > `9` {
 			common.exit_with_error_message('dir', "invalid line width: '${v}'")
 		}
 		n = n * 10 + int(c - `0`)
+		if n > max_int { common.exit_with_error_message('dir', 'invalid line width') }
 	}
-	if n == 0 {
+	if v == '' {
 		common.exit_with_error_message('dir', "invalid line width: '${v}': Numerical result out of range")
 	}
-	return n
+	return int(n)
 }
 
 fn take_short(args []string, i int, a string, j int) (string, int) {
@@ -319,7 +340,7 @@ fn take_value(args []string, i int, inline_val string, has_val bool, name string
 fn print_help() {
 	println('Usage: dir [OPTION]... [FILE]...')
 	println('List information about the FILEs (the current directory by default).')
-	println('Sort entries alphabetically if none of -cftuvSUX nor --sort is specified.')
+	println('Sort entries alphabetically unless -t or -S is specified.')
 	println('')
 	println('  -a, --all            do not ignore entries starting with .')
 	println('  -C                   list entries by columns')
