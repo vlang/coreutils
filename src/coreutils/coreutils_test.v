@@ -8,7 +8,12 @@
 import common.testing
 import os
 
-const executable_under_test = testing.prepare_executable('coreutils')
+const executable_under_test = os.join_path(testing.temp_folder, 'coreutils.exe')
+
+fn testsuite_begin() {
+	build := os.exec([@VEXE, '-o', executable_under_test, os.join_path(@VMODROOT, 'src', 'coreutils')])
+	assert build.exit_code == 0, build.output
+}
 
 struct Run {
 mut:
@@ -57,16 +62,12 @@ fn test_no_subcommand_prints_usage_and_fails() {
 }
 
 fn test_dispatches_to_a_sibling_binary() {
-	// The dispatcher looks for a binary of the same name next to itself. In
-	// this test tree there is none, so the diagnostic is about the missing
-	// function rather than about a dispatch failure.
-	me := run_me(['cat'])
-	assert me.code == 1
-	assert me.stdout == '', 'me stdout: ${me.stdout}'
-}
-
-fn test_executable_path_is_derived_from_argv0_directory() {
-	// Guards the assumption the dispatcher rests on: placing the binary
-	// somewhere else must not change where it looks for siblings.
-	assert executable_under_test.contains(os.dir(executable_under_test))
+	source := os.join_path(testing.temp_folder, 'probe.v')
+	os.write_file(source, 'import os\nfn main() { println(os.args[1..].join("|"))\nexit(42) }')!
+	build := os.exec([@VEXE, '-o', os.join_path(testing.temp_folder, 'probe.exe'), source])
+	assert build.exit_code == 0, build.output
+	me := run_me(['probe', '--flag', 'two words'])
+	assert me.code == 42
+	assert me.stdout.trim_space() == '--flag|two words'
+	assert me.stderr == ''
 }
