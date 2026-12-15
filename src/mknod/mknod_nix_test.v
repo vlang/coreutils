@@ -1,43 +1,33 @@
-// Nix-only tests: mknod calls the mknod(2) syscall, which does not exist on
-// Windows, and the file types it creates have no Windows equivalent. The suite
-// is compiled only on POSIX, which is also how src/users and src/uptime are
-// tested.
-//
-// These cover the parts that do not need to create a file: option parsing and
-// the device-number packing. FIFO creation and the diagnostics were compared
-// against GNU 9.4 by cross-compiling to Linux and running the binary under WSL.
 import common.mknod as mknodmod
+import common.testing
+import os
 
-fn test_parse_mode_octal() {
-	assert mknodmod.parse_mode('644') == 0o644
-	assert mknodmod.parse_mode('0') == 0
-	assert mknodmod.parse_mode('777') == 0o777
+fn test_device_numbers() {
+	assert mknodmod.parse_number('0x100')! == 256
+	assert mknodmod.parse_number('010')! == 8
+	for bad in ['', '-1', '4x', '08', '4294967296'] {
+		if _ := mknodmod.parse_number(bad) {
+			assert false, bad
+		}
+	}
+	assert mknodmod.device_number(1, 256)? != mknodmod.device_number(1, 0)?
 }
 
-fn test_device_number_packing() {
-	// Major and minor are packed the way makedev does, with the major number
-	// in the high bits.
-	assert mknodmod.device_number(0, 0) == 0
-	assert mknodmod.device_number(1, 3) == (1 << 8) | 3
-	assert mknodmod.device_number(8, 0) == (8 << 8)
-}
-
-fn test_type_bits() {
-	assert mknodmod.type_bits(`p`) == 0
-	assert mknodmod.type_bits(`b`) == mknodmod.s_ifblk
-	assert mknodmod.type_bits(`c`) == mknodmod.s_ifchr
-}
-
-fn test_fifo_mode_includes_the_type_bits() {
-	// The mode passed to mknod(2) is not just the permission: the file type
-	// has to be folded in, or the kernel creates a plain file.
-	assert mknodmod.s_ififo == 0o010000
-	assert mknodmod.s_ifblk == 0o060000
-	assert mknodmod.s_ifchr == 0o020000
-}
-
-fn test_default_mode_is_readable_and_writable() {
-	// GNU applies the umask to the default mode, so a FIFO created with no -m
-	// is 0666 masked by the umask.
-	assert (mknodmod.s_ififo & 0o666) == 0
+fn test_cli() {
+	bin := testing.prepare_executable('mknod')
+	path := os.join_path(testing.temp_folder, 'pipe')
+	for args in [['-m'], ['--mode'], [path, ''], [path, 'p', '0'], [path, 'c', 'a', '0'],
+		[path, 'b', '1', '1', '2'], ['-m10000', path, 'p'], ['-Z', path, 'p']] {
+		mut cmd := [bin]
+		cmd << args
+		assert os.exec(cmd).exit_code == 1, args.str()
+		assert !os.exists(path)
+	}
+	res := os.exec([bin, path + '/missing', 'p'])
+	assert res.exit_code == 1
+	assert !res.output.contains('Operation not permitted')
+	assert os.exec(['sh', '-c', 'umask 077; exec "$@"', 'sh', bin, '-m', '666', path, 'p']).exit_code == 0
+	st := os.stat(path)!
+	assert st.mode & 0o177777 == 0o010666
+	assert os.exec([bin, path, 'p']).exit_code == 1
 }
