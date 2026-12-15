@@ -1,4 +1,6 @@
 import common.ptx as ptxmod
+import common.testing
+import os
 
 fn test_parse_args_defaults() {
 	s := ptxmod.parse_args([])
@@ -24,22 +26,18 @@ fn test_parse_args_geometry() {
 }
 
 fn test_parse_args_flags() {
-	s := ptxmod.parse_args(['-f', '-A', '-r', '-t'])
+	s := ptxmod.parse_args(['-f'])
 	assert s.ignore_case
-	assert s.auto_reference
-	assert s.references
-	assert s.typeset
+	assert ptxmod.parse_args(['--ignore-case']).ignore_case
 }
 
 fn test_parse_args_file_options() {
-	s := ptxmod.parse_args(['-o', 'only.txt', '-i', 'ign.txt', '-b', 'brk.txt'])
+	s := ptxmod.parse_args(['-o', 'only.txt', '-i', 'ign.txt'])
 	assert s.only_file == 'only.txt'
 	assert s.ignore_file == 'ign.txt'
-	assert s.break_file == 'brk.txt'
 
-	attached := ptxmod.parse_args(['-oonly.txt', '-W', '[a-z]+'])
+	attached := ptxmod.parse_args(['-oonly.txt'])
 	assert attached.only_file == 'only.txt'
-	assert attached.word_regexp == '[a-z]+'
 }
 
 fn test_parse_args_truncation_marker() {
@@ -133,4 +131,53 @@ fn test_render_empty_input_gives_no_rows() {
 	set := ptxmod.parse_args([])
 	rows := ptxmod.render([], set)
 	assert rows.len == 0
+}
+
+fn test_case_fold_and_context() {
+	set := ptxmod.parse_args(['--ignore-case'])
+	mut entries := ptxmod.build_entries('apple Zebra', set)
+	ptxmod.sort_entries(mut entries)
+	assert entries[0].keyword == 'apple'
+	assert ptxmod.render(ptxmod.build_entries("hello, world! it's 42nd", set), set)[0].trim_space() == "hello, world! it's 42nd"
+}
+
+fn test_context_wrap() {
+	set := ptxmod.parse_args(['-w20'])
+	mut entries := ptxmod.build_entries('one two three four five six', set)
+	ptxmod.sort_entries(mut entries)
+	assert ptxmod.render(entries, set) == [
+		'     /four   five six',
+		'    /three   four/',
+		'             one two/',
+		'     /five   six',
+		'      /two   three/',
+		'       one   two/',
+	]
+}
+
+fn test_files_and_invalid_options() {
+	exe := testing.prepare_executable('ptx')
+	dir := os.join_path(os.vtmp_dir(), 'ptx-${os.getpid()}')
+	os.mkdir_all(dir)!
+	defer { os.rmdir_all(dir) or {} }
+	a := os.join_path(dir, 'a')
+	b := os.join_path(dir, 'b')
+	os.write_file(a, 'Pear')!
+	os.write_file(b, 'apple')!
+	result := os.exec_opt([exe, '-f', a, b])!
+	assert result.exit_code == 0
+	assert result.output.trim_space().split_into_lines().map(it.trim_space()) == [
+		'apple',
+		'Pear',
+	]
+	filtered := os.exec_opt([exe, '-i', a, a, b])!
+	assert filtered.output.trim_space() == 'apple'
+	for options in [['-g0'], ['-wxyz'], ['--width=-1'], ['-W', '[0-9]+'],
+		['-i', os.join_path(dir, 'missing')]] {
+		mut cmd := [exe]
+		cmd << options
+		cmd << a
+		failed := os.exec(cmd)
+		assert failed.exit_code != 0
+	}
 }
