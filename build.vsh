@@ -11,8 +11,7 @@ struct Config {
 
 const ignore_dirs = {
 	'windows': [
-		// avoid *nix-dependent utils; the following are excluded
-		// from Win32 GNU coreutils 8.32:
+		// these need POSIX APIs Windows does not expose
 		'arch',
 		'chgrp',
 		'chmod',
@@ -25,25 +24,25 @@ const ignore_dirs = {
 		'hostname',
 		'id',
 		'install',
-		'ls',
+		'mknod',
 		'nice',
 		'pinky',
 		'stat',
 		'stdbuf',
 		'stty',
 		'sync',
-		'timeout',
 		'tty',
 		'vdir',
-		// The following are excluded because utmp-dependent
-		// (and also not part of Win32 GNU coreutils):
+		// these are utmp-dependent (and also not part of Win32 GNU coreutils)
 		'uptime',
 		'users',
 		'who',
 		// TODO: nohup is included in Win32 version
 		'nohup',
 	]
+	// Skip Linux-specific system calls and unavailable utmp support.
 	'macos':   ['stat', 'sync', 'uptime']
+	'vinix':   ['stat', 'sync', 'uptime']
 }[user_os()] or { [] }
 
 unbuffer_stdout()
