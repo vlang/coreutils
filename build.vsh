@@ -42,7 +42,7 @@ const ignore_dirs = {
 		'nohup',
 	]
 	// Skip Linux-specific system calls and unavailable utmp support.
-	'macos':   ['stat', 'sync', 'uptime']
+	'macos':   ['sync', 'uptime']
 	'vinix':   ['stat', 'sync', 'uptime']
 }[user_os()] or { [] }
 
