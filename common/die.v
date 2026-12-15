@@ -2,7 +2,7 @@ module common
 
 // die reports a GNU-style failure and exits. The status is passed in because
 // the tools disagree about it: chown uses 1 for an operand problem while chroot
-// and runcon use 125 for anything they could not do themselves, and 127 for a
+// uses 125 for anything they could not do themselves, and 127 for a
 // command that could not be found.
 @[noreturn]
 pub fn die(tool_name string, message string, code int) {

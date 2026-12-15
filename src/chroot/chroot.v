@@ -1,113 +1,55 @@
+module main
+
 import common
 import os
 
-const app_name = 'chroot'
-
-struct Settings {
-mut:
-	new_root   string
-	groups     []string
-	userspec   string
-	skip_chdir bool
-	command    []string
-}
-
 fn main() {
-	set := parse_args(os.args[1..])
-	if set.new_root == '' {
-		common.fail_with_help(app_name, 'missing operand')
-	}
-
-	// The order matters: GNU reports why it could not change root before it
-	// ever tries to run the command.
-	if !os.exists(set.new_root) {
-		common.die(app_name, "cannot change root directory to '${set.new_root}': No such file or directory",
-			125)
-	}
-	if !os.is_dir(set.new_root) {
-		common.die(app_name, "cannot change root directory to '${set.new_root}': Not a directory",
-			125)
-	}
-
-	res := change_root(set.new_root)
-	if res != 0 {
-		common.die(app_name, "cannot change root directory to '${set.new_root}': Operation not permitted",
-			125)
-	}
-
-	if !set.skip_chdir {
-		enter_root_dir()
-	}
-
-	if set.command.len == 0 {
-		return
-	}
-
-	os.execvp(set.command[0], set.command[1..])!
-}
-
-fn parse_args(args []string) Settings {
-	mut s := Settings{}
-	mut rest := []string{}
-
-	for i := 0; i < args.len; i++ {
+	args := os.args[1..]
+	mut skip := false
+	mut i := 0
+	for i < args.len {
 		a := args[i]
-		if a == '--help' {
-			print_help()
-			exit(0)
-		}
-		if a == '--version' {
-			println('chroot (V coreutils) ${common.version}')
-			exit(0)
-		}
 		if a == '--' {
-			rest << args[i + 1..]
+			i++
 			break
 		}
-		if a.starts_with('--userspec=') {
-			s.userspec = a['--userspec='.len..]
-			continue
+		if !a.starts_with('-') || a == '-' { break }
+		match a {
+			'--version' {
+				println('chroot ${common.coreutils_version()}')
+				return
+			}
+			'--help' {
+				println('Usage: chroot [--skip-chdir] NEWROOT [COMMAND [ARG]...]')
+				println('Run COMMAND with root directory set to NEWROOT.')
+				println('Without COMMAND, start an interactive shell.')
+				println('  --skip-chdir  preserve working directory when NEWROOT is /')
+				return
+			}
+			'--skip-chdir' { skip = true }
+			else { common.die('chroot', "unsupported option '${a}'", 125) }
 		}
-		if a == '--userspec' && i + 1 < args.len {
-			i++
-			s.userspec = args[i]
-			continue
-		}
-		if a.starts_with('--groups=') {
-			s.groups << a['--groups='.len..].split(',')
-			continue
-		}
-		if a == '--groups' && i + 1 < args.len {
-			i++
-			s.groups << args[i].split(',')
-			continue
-		}
-		if a == '--skip-chdir' {
-			s.skip_chdir = true
-			continue
-		}
-		if a.starts_with('-') && a.len > 1 {
-			common.exit_with_error_message(app_name, "unrecognized option '${a}'")
-		}
-		rest << a
+		i++
 	}
-
-	// The first operand is the new root; everything after it is the command.
-	if rest.len > 0 {
-		s.new_root = rest[0]
-		s.command = rest[1..].clone()
+	if i >= args.len { common.die('chroot', 'missing operand', 125) }
+	root := args[i]
+	if skip && root != '/' { common.die('chroot', '--skip-chdir requires NEWROOT /', 125) }
+	if root != '/' {
+		change_root(root) or { common.die('chroot', "cannot change root directory to '${root}': ${err}", 125) }
 	}
-	return s
-}
-
-fn print_help() {
-	println('Usage: chroot [OPTION] NEWROOT [COMMAND [ARG]...]')
-	println('  or:  chroot OPTION')
-	println('Run COMMAND with root directory set to NEWROOT.')
-	println('')
-	println('      --groups=GROUPS        specify supplementary groups as g1,g2,..,gN')
-	println('      --userspec=USER:GROUP  specify user and group (ID or name) to use')
-	println('      --skip-chdir           do not change working directory to /')
-	println('      --help        display this help and exit')
-	println('      --version     output version information and exit')
+	if !skip {
+		os.chdir('/') or { common.die('chroot', "cannot chdir to '/': ${err}", 125) }
+	}
+	command := if i + 1 < args.len {
+		args[i + 1..]
+	} else {
+		[os.getenv_opt('SHELL') or { '/bin/sh' }, '-i']
+	}
+	os.execvp(command[0], command[1..]) or {
+		common.die('chroot', "failed to run command '${command[0]}': ${err}", if err.code() == 2 {
+			127
+		} else {
+			126
+		})
+	}
 }

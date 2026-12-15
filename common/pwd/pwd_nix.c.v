@@ -152,3 +152,21 @@ pub fn whoami() !string {
 	}
 	return get_name_for_uid(uid)
 }
+
+fn C.getgrnam(&char) &C.group
+
+pub fn get_gid_for_name(name string) ?u32 {
+	group := C.getgrnam(name.str)
+	if isnil(group) {
+		return none
+	}
+	return group.gr_gid
+}
+
+pub fn get_full_name(name string) string {
+	user := C.getpwnam(name.str)
+	if isnil(user) || isnil(user.pw_gecos) {
+		return ''
+	}
+	return unsafe { cstring_to_vstring(user.pw_gecos).all_before(',') }
+}
