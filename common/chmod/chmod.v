@@ -63,16 +63,28 @@ fn (set Settings) walk(path string, operand bool, reference u32, mask u32) int {
 		target = value
 	}
 	mut failed := 0
-	// Change children first so that removing directory search permission
-	// does not prevent access to the rest of the tree.
+	// Grant read and search before visiting children, but defer removal
+	// until every child has been processed.
+	before := target & 0o500 == 0o500
+	if before {
+		failed += set.change(path, old, target)
+	}
 	if set.recursive && is_dir {
 		entries := os.ls(path) or {
-			return set.report("cannot read directory '${path}': ${err}")
+			failed += set.report("cannot read directory '${path}': ${err}")
+			[]string{}
 		}
 		for name in entries {
 			failed += set.walk(os.join_path(path, name), false, reference, mask)
 		}
 	}
+	if !before {
+		failed += set.change(path, old, target)
+	}
+	return failed
+}
+
+fn (set Settings) change(path string, old u32, target u32) int {
 	if old != target {
 		os.chmod(path, int(target)) or {
 			return set.report("changing permissions of '${path}': ${err}")
@@ -83,7 +95,7 @@ fn (set Settings) walk(path string, operand bool, reference u32, mask u32) int {
 	} else if set.verbose && !set.changes {
 		println("mode of '${path}' retained as ${old:04o}")
 	}
-	return failed
+	return 0
 }
 
 pub fn parse_mode(spec string, base u32) (u32, bool) {

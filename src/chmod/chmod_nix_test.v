@@ -36,3 +36,17 @@ fn test_chmod_cli() {
 	assert os.exec([bin, '-w', file]).exit_code == 0
 	assert permissions(file) == 0o544
 }
+
+fn test_recursive_restores_search_access() {
+	bin := testing.prepare_executable('chmod')
+	dir := os.join_path(testing.temp_folder, 'locked')
+	os.mkdir(dir)!
+	defer { os.chmod(dir, 0o700) or {} }
+	file := os.join_path(dir, 'file')
+	os.write_file(file, '')!
+	os.chmod(file, 0o600)!
+	os.chmod(dir, 0)!
+	assert os.exec([bin, '-R', '755', dir]).exit_code == 0
+	assert permissions(dir) == 0o755
+	assert permissions(file) == 0o755
+}
