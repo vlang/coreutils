@@ -1,7 +1,6 @@
 module tty
 
 import common
-import os
 
 const app = common.CoreutilInfo{
 	name:        'tty'
@@ -42,7 +41,7 @@ fn parse(args []string) (int, Settings) {
 	if rem_pars.len > 0 {
 		// quit_status rather than quit: this tool can run inside the multicall
 		// binary, where exiting would end every other tool too.
-		return app.quit_status(message: 'extra operand ‘${rem_pars[0]}’'), st
+		return app.quit_status(return_code: 2, message: 'extra operand ‘${rem_pars[0]}’'), st
 	}
 	return 0, st
 }
@@ -50,7 +49,7 @@ fn parse(args []string) (int, Settings) {
 // run is the entry point shared by the standalone binary and the multicall
 // binary, so both dispatch through the same code.
 pub fn run(args []string) int {
-	// TODO: Invalid usage should return with exit code 2 (TTY_FAILURE)
 	code, settings := parse(args)
-	return code | tty(settings)
+	if code != 0 { return code }
+	return tty(settings)
 }

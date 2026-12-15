@@ -3,6 +3,9 @@ module common
 import flag
 import os
 
+// Both the collective build and the test harness use the same list. Keep in sync with src/multicall/main.v.
+pub const multicall_tools = ['arch', 'hostid', 'logname', 'pwd', 'true', 'tty', 'whoami', 'yes']
+
 pub const version = '0.0.1'
 pub const err_programming_error = 0x7c
 pub const err_not_implemented = 0x7d
