@@ -16,7 +16,7 @@ pub const inodes_supported = false
 // The device name is the drive letter because that is the name a Windows user
 // has for the volume, and the mount point is the same letter as a directory,
 // because a Windows volume has one root rather than a POSIX mount path.
-pub fn list_mounts() []MountInfo {
+fn platform_mounts() []MountInfo {
 	mut out := []MountInfo{}
 	mask := C.GetLogicalDrives()
 	for i in 0 .. 26 {

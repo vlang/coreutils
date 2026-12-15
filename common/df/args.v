@@ -52,14 +52,15 @@ pub fn parse_args(args []string) Settings {
 				'--local' {
 					s.local = true
 				}
-				'--no-sync' {}
-				'--sync' {}
+				'--no-sync' { s.sync = false }
+				'--sync' { s.sync = true }
+				'--portability' { s.portability = true }
 				'--block-size' {
 					value, next := take_value(args, i, val, has_val, name)
 					i = next
 					s.mode = .blocks
 					s.block_size = parse_block_size(value) or {
-						common.exit_with_error_message('df', '--invalid argument ${value} for option -- block-size')
+						common.exit_with_error_message('df', 'invalid argument ${value} for --block-size')
 					}
 				}
 				'--type' {
@@ -112,8 +113,7 @@ pub fn parse_args(args []string) Settings {
 					s.show_type = true
 				}
 				`P` {
-					s.mode = .blocks
-					s.block_size = 512
+					s.portability = true
 				}
 				`l` {
 					s.local = true
@@ -131,7 +131,7 @@ pub fn parse_args(args []string) Settings {
 					if c == `B` {
 						s.mode = .blocks
 						s.block_size = parse_block_size(value) or {
-							common.exit_with_error_message('df', '--invalid argument ${value} for option -- block-size')
+							common.exit_with_error_message('df', 'invalid argument ${value} for --block-size')
 						}
 					} else if c == `t` {
 						s.include_types << value.split(',')
@@ -149,6 +149,7 @@ pub fn parse_args(args []string) Settings {
 		}
 	}
 
+	if s.inodes { s.mode = .inodes }
 	s.operands = operands
 	return s
 }
@@ -175,7 +176,16 @@ pub fn parse_block_size(s string) ?int {
 			return none
 		}
 	}
-	return s.int()
+	mut size := 0
+	for c in s {
+		digit := int(c - `0`)
+		if size > (max_int - digit) / 10 {
+			return none
+		}
+		size = size * 10 + digit
+	}
+	if size == 0 { return none }
+	return size
 }
 
 fn print_help() {

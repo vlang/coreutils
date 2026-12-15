@@ -60,7 +60,7 @@ fn test_si_human_readable() {
 	set := colondf.parse_args(['-H'])
 	out := colondf.render_table([fs_a], set)
 	expected := 'Filesystem      Size  Used Avail Use% Mounted on\n' +
-		'/dev/sdb        105M   27M   78M  26% /'
+		'/dev/sdb        105M   28M   78M  26% /'
 	assert out == expected
 }
 
@@ -103,10 +103,11 @@ fn test_k_and_posix_modes() {
 	assert colondf.parse_args(['-k']).mode == .kibibytes
 	assert colondf.parse_args(['-m']).mode == .mebibytes
 	assert colondf.parse_args(['-g']).mode == .gibibytes
-	// -P is POSIX output: 512-byte blocks.
+	// -P is POSIX output: by default GNU uses 1024-byte blocks.
 	p := colondf.parse_args(['-P'])
-	assert p.mode == .blocks
-	assert p.block_size == 512
+	assert p.portability
+	assert p.block_size == 1024
+	assert colondf.parse_args(['--portability']).portability
 }
 
 fn test_clustered_short_options() {
@@ -125,7 +126,7 @@ fn test_total() {
 	expected := 'Filesystem     1K-blocks  Used Available Use% Mounted on\n' +
 		'/dev/sdb          102400 26624     75776  26% /\n' +
 		'/dev/sdc           20480  2048     18432  10% /mnt/data\n' +
-		'total             122880 28672     94208  23% -'
+		'total             122880 28672     94208  24% -'
 	assert out == expected
 }
 
@@ -158,28 +159,21 @@ fn test_collect_mounts_filters_unsizable() {
 	// A volume the platform cannot size has no usable numbers and is hidden
 	// unless --all is given.
 	set := colondf.parse_args([])
-	mounts := colondf.list_mounts()
-	filtered := colondf.collect_mounts(set)
+	mounts := colondf.collect_mounts(colondf.parse_args(['-a']))!
+	filtered := colondf.collect_mounts(set)!
 	assert filtered.len <= mounts.len
 	for m in filtered {
 		assert m.total_bytes > 0
 	}
 }
 
-fn test_collect_mounts_all_shows_unsizable() {
-	set := colondf.parse_args(['-a'])
-	mounts := colondf.list_mounts()
-	filtered := colondf.collect_mounts(set)
-	assert filtered.len == mounts.len
-}
-
 fn test_collect_mounts_type_filter() {
-	all_set := colondf.parse_args(['-a'])
-	all := colondf.collect_mounts(all_set)
+	all_set := colondf.parse_args([])
+	all := colondf.collect_mounts(all_set)!
 	if all.len > 0 {
 		ftype := all[0].fstype
 		set := colondf.parse_args(['-t', ftype])
-		kept := colondf.collect_mounts(set)
+		kept := colondf.collect_mounts(set)!
 		assert kept.len > 0
 		for m in kept {
 			assert m.fstype == ftype
@@ -196,7 +190,26 @@ fn test_zero_size_row_percentage() {
 
 fn test_parse_block_size_rejects_non_numeric() {
 	assert colondf.parse_block_size('512')? == 512
-	assert colondf.parse_block_size('1K') == none
+	assert colondf.parse_block_size('0') == none
+	assert colondf.parse_block_size('18446744073709551616') == none
 	assert colondf.parse_block_size('') == none
 	assert colondf.parse_block_size('-1') == none
+}
+
+fn test_operands_and_errors() {
+	assert rig.call_for_test('.').output.trim_space().split_into_lines().len == 2
+	assert rig.call_new('no-such-path').exit_code != 0
+	assert rig.call_new('-B0 .').exit_code != 0
+	assert rig.call_new('-B18446744073709551616 .').exit_code != 0
+	$if !windows {
+		assert rig.call_for_test('-i .').output.contains('Inodes')
+	}
+}
+
+fn test_nested_mount_and_percentage() {
+	assert colondf.containing_mount([fs_a, fs_b], '/mnt/data/example')! == fs_b
+	assert colondf.containing_mount([fs_a, fs_b], '/mnt/database')! == fs_a
+	volume := mk_mount('dev', '/', 'ext4', 100, 1, 30)
+	assert colondf.render_table([volume], colondf.Settings{}).contains(' 4% /')
+	assert colondf.format_size(1, colondf.Settings{}) == '1'
 }

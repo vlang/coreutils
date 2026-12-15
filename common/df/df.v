@@ -1,5 +1,8 @@
 module df
 
+import os
+import math
+
 // Block-size output mode. -i replaces the size columns with inode columns
 // and overrides -k/-B, which is why it is a separate mode instead of a
 // flag tested alongside the others.
@@ -32,6 +35,8 @@ pub mut:
 	show_type     bool
 	total         bool
 	local         bool
+	sync          bool
+	portability   bool
 	exclude_types []string
 	include_types []string
 	operands      []string
@@ -46,84 +51,91 @@ const network_types = ['nfs', 'nfs4', 'cifs', 'smbfs', 'smb3', 'afs', 'ncpfs', '
 // report returns the text main should print, or a failure when the platform
 // cannot honour the requested mode.
 pub fn report(set Settings) !string {
-	if set.inodes && !inodes_supported {
-		// Windows exposes no per-volume inode counts, so the columns would
-		// have to be invented. GNU on POSIX reports them from statvfs.
-		return error("doesn't support -i option")
+	mounts := collect_mounts(set)!
+	if mounts.len == 0 {
+		return error('no file systems processed')
 	}
-	return render_table(collect_mounts(set), set)
+	return render_table(mounts, set)
 }
 
-// collect_mounts turns the raw per-platform volume list into what the table
-// should show. The filtering lives here rather than in the platform code so
-// it is covered by the tests.
-pub fn collect_mounts(set Settings) []MountInfo {
-	mut mounts := list_mounts()
-
-	// Volumes the platform cannot size have no usable numbers. GNU hides
-	// these unless --all is given, because a row of zeros is never the
-	// information the reader came for.
-	if !set.all {
-		mounts = mounts.filter(it.total_bytes > 0)
+pub fn collect_mounts(set Settings) ![]MountInfo {
+	if set.inodes && !inodes_supported {
+		return error("doesn't support -i option")
 	}
-
-	if set.include_types.len > 0 {
-		mounts = mounts.filter(it.fstype in set.include_types)
+	if set.sync {
+		$if windows {
+			return error("doesn't support --sync option")
+		} $else {
+			sync_filesystems()
+		}
 	}
-	if set.exclude_types.len > 0 {
-		mounts = mounts.filter(it.fstype !in set.exclude_types)
+	mounts := platform_mounts()
+	if mounts.len == 0 {
+		return error('cannot read mount table')
 	}
-	if set.local {
-		mounts = mounts.filter(it.fstype !in network_types)
-	}
-
+	mut selected := []MountInfo{}
 	if set.operands.len == 0 {
-		return mounts
-	}
-
-	// With operands, only the file systems holding those paths are listed,
-	// each at most once and in the order they were first named.
-	mut matched := []MountInfo{}
-	mut seen := []string{}
-	for op in set.operands {
-		for m in mounts {
-			if m.device in seen {
-				continue
+		selected = mounts.clone()
+	} else {
+		for path in set.operands {
+			if !os.exists(path) {
+				return error("cannot access '${path}': No such file or directory")
 			}
-			if holds_path(m, op) {
-				seen << m.device
-				matched << m
-				break
+			real := os.real_path(path)
+			$if macos {
+				selected << mac_mount(real)!
+			} $else {
+				selected << containing_mount(mounts, real)!
 			}
 		}
 	}
-	return matched
+
+	mut result := []MountInfo{}
+	for mut m in selected {
+		if (set.include_types.len > 0 && m.fstype !in set.include_types)
+			|| m.fstype in set.exclude_types || (set.local && m.fstype in network_types) {
+			continue
+		}
+		$if !windows {
+			read_usage(mut m, set.inodes) or {
+				if set.operands.len > 0 {
+					return err
+				}
+				if !set.all {
+					continue
+				}
+			}
+		}
+		if set.all || set.operands.len > 0 || m.total_bytes > 0 {
+			result << m
+		}
+	}
+	return result
 }
 
-fn holds_path(mount MountInfo, path string) bool {
-	return mount.mounted != '' && is_same_location(mount.mounted, path)
+fn normal_path(path string) string {
+	$if windows {
+		return path.replace('\\', '/').to_lower()
+	}
+	return path
 }
 
-fn is_same_location(mounted string, path string) bool {
-	mut target := path
-	// '..' and symlinks would both change which volume a name resolves to;
-	// both are dropped rather than resolved, so the comparison stays a pure
-	// string operation and a non-existent path cannot be turned into one.
-	for target.len > 1 && (target.ends_with('/') || target.ends_with('\\')) {
-		target = target[..target.len - 1]
+pub fn containing_mount(mounts []MountInfo, path string) !MountInfo {
+	target := normal_path(path)
+	mut best := MountInfo{}
+	for m in mounts {
+		root := normal_path(m.mounted)
+		if root.len == 0 || root.len < best.mounted.len {
+			continue
+		}
+		if target == root || target.starts_with(root.trim_right('/') + '/') {
+			best = m
+		}
 	}
-	if mounted == target {
-		return true
+	if best.mounted == '' {
+		return error("cannot find mount for '${path}'")
 	}
-	return mounted.len <= target.len && target[..mounted.len] == mounted
-		&& (mounted.len == 1 || is_separator(target[mounted.len], mounted[0]))
-}
-
-fn is_separator(c u8, first u8) bool {
-	if first == `\\` || first == `/` {
-		return c == `/` || c == `\\`
-	}
-	return c == `\\`
+	return best
 }
 
 // render_table is the whole presentation layer. It returns the text rather
@@ -170,9 +182,16 @@ pub fn render_table(mounts []MountInfo, set Settings) string {
 		else {}
 	}
 
+	if set.portability && !set.inodes {
+		labels_pct = 'Capacity'
+		if set.mode == .kibibytes {
+			labels_size = '1024-blocks'
+		}
+	}
+
 	mut fields := [][]string{}
 	for r in rows {
-		fields << format_row(r, set).split('\t')
+		fields << format_row(r, set)
 	}
 
 	// Column widths are the widest of the header, the data and a per-column
@@ -214,10 +233,7 @@ pub fn render_table(mounts []MountInfo, set Settings) string {
 	return lines.join('\n')
 }
 
-// format_row returns the six textual columns plus the file-system type,
-// tab-separated. A tab is the delimiter because a device name, a mount point
-// or a type string may contain spaces; render_table splits it back apart.
-fn format_row(m MountInfo, set Settings) string {
+fn format_row(m MountInfo, set Settings) []string {
 	mut size_str := ''
 	mut used_str := ''
 	mut avail_str := ''
@@ -234,17 +250,21 @@ fn format_row(m MountInfo, set Settings) string {
 
 	// A volume whose total size is unreadable prints '-' rather than a
 	// percentage computed from zero.
-	pct_str := if m.total_bytes == 0 {
+	pct_str := if m.used_bytes + m.free_bytes == 0 {
 		'-'
 	} else {
-		usage_pct(m.used_bytes, m.total_bytes)
+		usage_pct(m.used_bytes, m.used_bytes + m.free_bytes)
 	}
 
-	return '${m.device}\t${size_str}\t${used_str}\t${avail_str}\t${pct_str}\t${m.mounted}\t${m.fstype}'
+	return [m.device, size_str, used_str, avail_str, pct_str, m.mounted, m.fstype]
 }
 
 fn usage_pct(used u64, total u64) string {
-	return '${(used * 100 + total / 2) / total}%'
+	return '${int(math.ceil(f64(used) * 100 / f64(total)))}%'
+}
+
+fn blocks(bytes u64, divisor u64) string {
+	return (bytes / divisor + u64(bytes % divisor != 0)).str()
 }
 
 pub fn format_size(bytes u64, set Settings) string {
@@ -256,7 +276,7 @@ pub fn format_size(bytes u64, set Settings) string {
 			if set.block_size <= 0 {
 				return bytes.str()
 			}
-			return (bytes / u64(set.block_size)).str()
+			return blocks(bytes, u64(set.block_size))
 		}
 		else {
 			mut div := u64(1024)
@@ -265,7 +285,7 @@ pub fn format_size(bytes u64, set Settings) string {
 				.gibibytes { div = u64(1024) * 1024 * 1024 }
 				else {}
 			}
-			return (bytes / div).str()
+			return blocks(bytes, div)
 		}
 	}
 }
@@ -288,9 +308,9 @@ pub fn human_readable(bytes u64, si bool) string {
 	}
 
 	mut body := if idx > 0 && value < 10.0 {
-		'${value:.1f}'
+		'${math.ceil(value * 10) / 10:.1f}'
 	} else {
-		'${value:.0f}'
+		'${math.ceil(value):.0f}'
 	}
 	if idx > 0 {
 		body += units[idx - 1].ascii_str()

@@ -6,10 +6,49 @@ import os
 // count.
 pub const inodes_supported = true
 
-// list_mounts reads the mount table and asks the kernel for each volume's
-// usage. /proc/mounts is used in preference to getmntent because it is the
-// table the kernel itself maintains, so it lists the same mounts df lists.
-pub fn list_mounts() []MountInfo {
+#include <sys/statvfs.h>
+#include <unistd.h>
+
+#define df_statvfs statvfs
+struct C.df_statvfs {
+	f_blocks u64
+	f_bavail u64
+	f_bfree  u64
+	f_frsize u64
+	f_bsize  u64
+	f_files  u64
+	f_ffree  u64
+}
+
+fn C.df_statvfs(&char, &C.df_statvfs) int
+fn C.sync()
+
+fn sync_filesystems() {
+	C.sync()
+}
+
+fn read_usage(mut m MountInfo, inodes bool) ! {
+	mut st := C.df_statvfs{}
+	if C.df_statvfs(&char(m.mounted.str), &st) != 0 {
+		return error("cannot read file system information for '${m.mounted}'")
+	}
+	if inodes {
+		m.total_bytes = st.f_files
+		m.used_bytes = st.f_files - st.f_ffree
+		m.free_bytes = st.f_ffree
+	} else {
+		unit := if st.f_frsize != 0 { st.f_frsize } else { st.f_bsize }
+		m.total_bytes = st.f_blocks * unit
+		m.used_bytes = (st.f_blocks - st.f_bfree) * unit
+		m.free_bytes = st.f_bavail * unit
+	}
+}
+
+fn platform_mounts() []MountInfo {
+	$if macos {
+		return mac_mounts()
+	}
+
 	content := os.read_file('/proc/mounts') or { return []MountInfo{} }
 	mut out := []MountInfo{}
 
@@ -28,17 +67,10 @@ pub fn list_mounts() []MountInfo {
 		mounted := unescape_mount_field(fields[1])
 		fstype := unescape_mount_field(fields[2])
 
-		// A mount the kernel will not size reports zeroes, which the
-		// filtering step hides unless --all is given.
-		usage := os.disk_usage(mounted) or { os.DiskUsage{} }
-
 		out << MountInfo{
-			device:      device
-			mounted:     mounted
-			fstype:      fstype
-			total_bytes: usage.total
-			used_bytes:  usage.used
-			free_bytes:  usage.available
+			device:  device
+			mounted: mounted
+			fstype:  fstype
 		}
 	}
 	return out
