@@ -29,11 +29,15 @@ pub fn parse_args(args []string) Settings {
 			name := a.all_before('=')
 			val := a.all_after('=')
 			has_val := a.contains('=')
+			if has_val && name !in ['--block-size', '--max-depth'] {
+				common.exit_with_error_message('du', "unexpected argument for '${name}'")
+			}
 			match name {
 				'--all' {
 					s.all = true
 				}
 				'--bytes' {
+					s.apparent = true
 					s.mode = .bytes
 				}
 				'--summarize' {
@@ -49,18 +53,18 @@ pub fn parse_args(args []string) Settings {
 					s.mode = .si_human
 				}
 				'--apparent-size' {
-					s.mode = .bytes
+					s.apparent = true
 				}
 				'--block-size' {
 					value, next := take_value(args, i, val, has_val, name)
 					i = next
 					s.mode = .blocks
-					s.block_size = value.int()
+					s.block_size = number(value, false)
 				}
 				'--max-depth' {
 					value, next := take_value(args, i, val, has_val, name)
 					i = next
-					s.max_depth = value.int()
+					s.max_depth = number(value, true)
 				}
 				else {
 					common.exit_with_error_message('du', "unrecognized option '${a}'")
@@ -80,6 +84,7 @@ pub fn parse_args(args []string) Settings {
 					s.all = true
 				}
 				`b` {
+					s.apparent = true
 					s.mode = .bytes
 				}
 				`c` {
@@ -87,9 +92,6 @@ pub fn parse_args(args []string) Settings {
 				}
 				`h` {
 					s.mode = .human
-				}
-				`H` {
-					s.mode = .si_human
 				}
 				`k` {
 					s.mode = .kibibytes
@@ -103,7 +105,7 @@ pub fn parse_args(args []string) Settings {
 				`s` {
 					s.summary = true
 				}
-				`D`, `d` {
+				`d` {
 					rest := a[j + 1..]
 					mut value := rest
 					if rest == '' {
@@ -113,7 +115,7 @@ pub fn parse_args(args []string) Settings {
 						i++
 						value = args[i]
 					}
-					s.max_depth = value.int()
+					s.max_depth = number(value, true)
 					j = a.len
 					continue
 				}
@@ -128,7 +130,7 @@ pub fn parse_args(args []string) Settings {
 						value = args[i]
 					}
 					s.mode = .blocks
-					s.block_size = value.int()
+					s.block_size = number(value, false)
 					j = a.len
 					continue
 				}
@@ -142,6 +144,21 @@ pub fn parse_args(args []string) Settings {
 
 	s.operands = operands
 	return s
+}
+
+fn number(value string, zero_ok bool) int {
+	mut result := 0
+	for c in value {
+		digit := int(c) - int(`0`)
+		if !c.is_digit() || result > (max_int - digit) / 10 {
+			common.exit_with_error_message('du', "invalid number '${value}'")
+		}
+		result = result * 10 + digit
+	}
+	if value == '' || (!zero_ok && result == 0) {
+		common.exit_with_error_message('du', "invalid number '${value}'")
+	}
+	return result
 }
 
 fn take_value(args []string, i int, inline_val string, has_val bool, name string) (string, int) {
@@ -158,14 +175,17 @@ fn print_help() {
 	println('Usage: du [OPTION]... [FILE]...')
 	println('Summarize device usage of the set of FILEs, recursively for directories.')
 	println('')
+	$if windows {
+		println('On Windows all sizes are apparent sizes.')
+	}
 	println('  -a, --all             write counts for all files, not just directories')
-	println('      --apparent-size   print apparent sizes rather than device usage')
+	println('      --apparent-size   use apparent sizes, excluding directory metadata')
 	println('  -B, --block-size=SIZE scale sizes by SIZE before printing them')
 	println('  -b, --bytes           equivalent to --apparent-size --block-size=1')
 	println('  -c, --total           produce a grand total')
 	println('  -d, --max-depth=N     print the total for a directory only if it is')
 	println('                          N or fewer levels below the command line argument')
-	println('      --files0-from=F   summarize device usage of the NUL-terminated file')
+	println('  -k, -m, -g            use KiB, MiB or GiB as the output unit')
 	println('      --si              like -h, but use powers of 1000 not 1024')
 	println('  -s, --summarize       display only a total for each argument')
 	println('  -h, --human-readable  print sizes in human readable format')

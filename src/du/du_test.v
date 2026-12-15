@@ -6,7 +6,7 @@ import os
 
 const rig = testing.prepare_rig(util: 'du')
 
-const tree_base = os.join_path(os.temp_dir(), 'du_test_tree')
+const tree_base = os.join_path(rig.temp_dir, 'tree')
 
 fn make_tree() {
 	base := tree_base
@@ -104,7 +104,7 @@ fn test_missing_path_reports_and_fails() {
 	set := dumod.parse_args(['-b', missing, good])
 	out, failed := dumod.report(set)
 	assert failed
-	assert out.starts_with('du: cannot access ${missing}: No such file or directory\n')
+	assert !out.contains('cannot access')
 	assert out.ends_with(line('5', good))
 }
 
@@ -149,10 +149,11 @@ fn test_format_size_other_units() {
 fn test_parse_args_modes() {
 	assert dumod.parse_args(['-b']).mode == .bytes
 	assert dumod.parse_args(['--bytes']).mode == .bytes
-	// --apparent-size is -b's long spelling and means the same thing here.
-	assert dumod.parse_args(['--apparent-size']).mode == .bytes
+	// --apparent-size controls accounting independently of the output unit.
+	assert dumod.parse_args(['--apparent-size']).mode == .kibibytes
+	assert dumod.parse_args(['--apparent-size']).apparent
 	assert dumod.parse_args(['-h']).mode == .human
-	assert dumod.parse_args(['-H']).mode == .si_human
+	assert dumod.parse_args(['--si']).mode == .si_human
 	assert dumod.parse_args(['-k']).mode == .kibibytes
 	assert dumod.parse_args(['-m']).mode == .mebibytes
 	assert dumod.parse_args(['-g']).mode == .gibibytes
@@ -200,4 +201,34 @@ fn test_parse_args_separator_and_dash() {
 fn test_no_operands_uses_dot() {
 	set := dumod.parse_args([])
 	assert set.operands.len == 0
+}
+
+fn test_rounding_and_physical_sizes() ! {
+	target := path(tree_base, 'c', 't.txt')
+	args := ['-B1024', '--apparent-size', target]
+	assert os.exec([rig.executable_under_test, ...args]).output.trim_space() == line('1', target)
+	$if !windows {
+		r := os.exec([rig.executable_under_test, '-B1', target])
+		gnu := os.exec([rig.platform_util_path, '-B1', target])
+		assert r.exit_code == 0 && gnu.exit_code == 0
+		assert r.output == gnu.output
+	}
+}
+
+fn test_operand_validation() {
+	for bad in ['-B0', '-B-1', '-d-1', '-dfoo', '-D', '-H', '--block-size=',
+		'--max-depth=18446744073709551616'] {
+		assert os.exec([rig.executable_under_test, bad, tree_base]).exit_code != 0
+	}
+}
+
+fn test_diagnostics_go_to_stderr() {
+	mut p := os.new_process(rig.executable_under_test)
+	p.set_args([path(tree_base, 'missing')])
+	p.set_redirect_stdio()
+	p.wait()
+	defer { p.close() }
+	assert p.code != 0
+	assert p.stdout_slurp() == ''
+	assert p.stderr_slurp().contains('cannot access')
 }

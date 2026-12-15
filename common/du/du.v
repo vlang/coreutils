@@ -1,6 +1,7 @@
 module du
 
 import os
+import common
 
 // Block-size output mode. -b is a mode rather than a flag because it means
 // "one byte per block", which overrides -k/-B the way -i does in df.
@@ -18,6 +19,7 @@ pub struct Settings {
 pub mut:
 	mode       Mode = .kibibytes
 	block_size int  = 1024
+	apparent   bool
 	summary    bool // -s: one line per operand only
 	all        bool // -a: include every file, not just directories
 	total      bool // -c, --total: add a grand total line
@@ -27,73 +29,66 @@ pub mut:
 
 const max_depth_unset = -1
 
-// report walks the operands and returns the table text plus whether any path
-// failed. GNU reports a failure and keeps going with the other operands, then
-// exits 1, so the two are kept separate rather than folded into an error.
-pub fn report(set Settings) (string, bool) {
-	mut lines := []string{}
-	mut grand := u64(0)
-	mut failed := false
-
-	mut roots := []string{}
-	if set.operands.len == 0 {
-		roots = ['.']
-	} else {
-		roots = set.operands.clone()
-	}
-
-	for root in roots {
-		st := os.lstat(root) or {
-			lines << 'du: cannot access ${root}: ${reason(err)}'
-			failed = true
-			continue
-		}
-		mut size := u64(0)
-		if st.get_filetype() == .directory {
-			size = walk_dir(root, 0, set, mut lines)
-			lines << row(size, root, set)
-		} else {
-			// A file named on the command line is always shown, -a or not.
-			size = st.size
-			lines << row(size, root, set)
-		}
-		grand += size
-	}
-
-	if set.total {
-		lines << row(grand, 'total', set)
-	}
-	return lines.join('\n'), failed
+struct Walk {
+	set Settings
+mut:
+	lines  []string
+	failed bool
+	seen   map[string]bool
 }
 
-// walk_dir returns the total size of everything under dir, appending one line
-// per entry the depth and -a settings ask for.
-fn walk_dir(dir string, depth int, set Settings, mut lines []string) u64 {
-	entries := os.ls(dir) or { return 0 }.sorted()
+pub fn report(set Settings) (string, bool) {
+	mut walk := Walk{ set: set }
+	mut grand := u64(0)
+	roots := if set.operands.len == 0 { ['.'] } else { set.operands }
+	for root in roots {
+		grand += walk.visit(root, 0)
+	}
+	if set.total {
+		walk.lines << row(grand, 'total', set)
+	}
+	return walk.lines.join('\n'), walk.failed
+}
 
-	mut sum := u64(0)
-	for name in entries {
-		child := os.join_path(dir, name)
-		st := os.lstat(child) or {
-			lines << 'du: cannot access ${child}: ${reason(err)}'
-			continue
+fn (mut walk Walk) visit(path string, depth int) u64 {
+	st := os.lstat(path) or {
+		eprintln('du: cannot access ${path}: ${reason(err)}')
+		walk.failed = true
+		return 0
+	}
+	dir := st.get_filetype() == .directory
+	if !dir && st.nlink > 1 && st.inode != 0 {
+		key := '${st.dev}:${st.inode}'
+		if key in walk.seen {
+			return 0
 		}
-		if st.get_filetype() == .directory {
-			sub := walk_dir(child, depth + 1, set, mut lines)
-			sum += sub
-			if !set.summary && within_depth(depth + 1, set) {
-				lines << row(sub, child, set)
-			}
-		} else {
-			sum += st.size
-			// -s asks for one line per operand, so files under it are not
-			// listed even with -a.
-			if set.all && !set.summary && within_depth(depth + 1, set) {
-				lines << row(st.size, child, set)
+		walk.seen[key] = true
+	}
+	// GNU 9.12 excludes directory metadata from apparent size.
+	mut size := if dir { u64(0) } else { st.size }
+	$if !windows {
+		if !walk.set.apparent {
+			size = allocated_bytes(path) or {
+				eprintln('du: cannot access ${path}: ${reason(err)}')
+				walk.failed = true
+				return 0
 			}
 		}
 	}
-	return sum
+	if dir {
+		entries := os.ls(path) or {
+			eprintln('du: cannot read directory ${path}: ${reason(err)}')
+			walk.failed = true
+			[]string{}
+		}
+		for entry in entries.sorted() {
+			size += walk.visit(os.join_path(path, entry), depth + 1)
+		}
+	}
+	if depth == 0 || (!walk.set.summary && (dir || walk.set.all) && within_depth(depth, walk.set)) {
+		walk.lines << row(size, path, walk.set)
+	}
+	return size
 }
 
 // within_depth reports whether an entry this far below the operand should be
@@ -152,7 +147,7 @@ pub fn format_size(bytes u64, set Settings) string {
 			if set.block_size <= 0 {
 				return bytes.str()
 			}
-			return (bytes / u64(set.block_size)).str()
+			return ceil_div(bytes, u64(set.block_size)).str()
 		}
 		else {
 			mut div := u64(1024)
@@ -172,7 +167,7 @@ fn ceil_div(bytes u64, div u64) u64 {
 	if div == 0 {
 		return bytes
 	}
-	return (bytes + div - 1) / div
+	return bytes / div + u64(bytes % div != 0)
 }
 
 // reason maps a V error message onto the wording GNU uses, so the diagnostics
@@ -185,5 +180,5 @@ fn reason(err IError) string {
 	if m.contains('Access is denied') {
 		return 'Permission denied'
 	}
-	return m
+	return common.strip_error_code_from_msg(m)
 }
