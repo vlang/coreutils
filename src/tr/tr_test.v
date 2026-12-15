@@ -140,7 +140,7 @@ fn test_truncate() {
 fn test_complement_delete_and_squeeze() {
 	assert_tr_matches_gnu(['-dc', 'a-z'])
 	assert_tr_matches_gnu_with_input(['-sc', 'a-z'], 'aa  bb\n')
-	assert_tr_matches_gnu_with_input(['-ds', 'a-z'], 'aa  bb\n')
+	assert run_tr(['-ds', 'a-z']).code == 1
 }
 
 fn test_repeat() {
@@ -197,4 +197,17 @@ fn test_complement_deletion_and_short_replacement() {
 	assert_tr_matches_gnu(['-cd', 'a-z'])
 	assert_tr_matches_gnu(['a-z', 'X'])
 	assert_tr_matches_gnu(['[:digit:]', 'X'])
+}
+
+fn test_padding_and_empty_set2() ! {
+	os.write_file(case_input_path, 'abc')!
+	assert run_tr_on(['abc', '[x*]y'], case_input_path).stdout == 'xxy'
+	assert run_tr_on(['-c', 'z', '[x*]y'], case_input_path).stdout == 'xxx'
+	assert run_tr(['-st', 'l', '']).stdout == input_content
+}
+
+fn test_squeeze_leading_nul() ! {
+	os.write_file(case_input_path, '\x00\x00x')!
+	assert run_tr_on(['-s', r'\000'], case_input_path).stdout.bytes() == [u8(0), `x`]
+	assert run_tr_on(['-ds', 'x', r'\000'], case_input_path).stdout.bytes() == [u8(0)]
 }

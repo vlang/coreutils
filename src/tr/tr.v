@@ -6,12 +6,12 @@ const app_name = 'tr'
 
 struct Settings {
 mut:
-	delete     bool
-	squeeze    bool
-	complement bool
-	truncate   bool
-	set1       string
-	set2       string
+	delete    bool
+	squeeze   bool
+	translate bool
+	truncate  bool
+	set1      string
+	set2      string
 }
 
 fn main() {
@@ -20,79 +20,39 @@ fn main() {
 }
 
 fn tr(set Settings) {
-	input := io.read_all(io.ReadAllConfig{ reader: os.stdin() }) or { []u8{} }
-	mut output := []u8{}
-
-	if set.delete && set.squeeze {
-		mut prev := u8(0)
-		for b in input {
-			in_set1 := set.set1.contains(b.ascii_str())
-			if (!in_set1 && set.complement) || (in_set1 && !set.complement) {
-				continue
+	input := io.read_all(io.ReadAllConfig{ reader: os.stdin() }) or {
+		common.exit_with_error_message(app_name, err.msg())
+	}
+	mut output := []u8{cap: input.len}
+	mut translation := []u8{len: 256, init: u8(index)}
+	mut deleted := []bool{len: 256}
+	mut squeezable := []bool{len: 256}
+	for i, b in set.set1 {
+		if set.delete {
+			deleted[b] = true
+		} else if set.translate {
+			if i < set.set2.len {
+				translation[b] = set.set2[i]
+			} else if !set.truncate {
+				translation[b] = set.set2[set.set2.len - 1]
 			}
-			if set.set2.len > 0 && set.set2.contains(b.ascii_str()) && b == prev {
-				continue
-			}
-			output << b
-			prev = b
 		}
-	} else if set.delete {
-		for b in input {
-			in_set1 := set.set1.contains(b.ascii_str())
-			if (!in_set1 && set.complement) || (in_set1 && !set.complement) {
-				continue
-			}
-			output << b
+	}
+	if set.squeeze {
+		last_set := if set.delete || set.translate { set.set2 } else { set.set1 }
+		for b in last_set {
+			squeezable[b] = true
 		}
-	} else if set.squeeze && set.set2.len == 0 {
-		// Squeeze-only: -s with a single SET. (-s with two SETs translates
-		// first and is handled below. An explicitly empty SET2 is rejected
-		// while parsing arguments.)
-		mut prev := u8(0)
-		for b in input {
-			in_set1 := set.set1.contains(b.ascii_str())
-			squeezable := (!in_set1 && set.complement) || (in_set1 && !set.complement)
-			if squeezable && b == prev {
-				continue
-			}
-			output << b
-			prev = b
+	}
+	for b in input {
+		if deleted[b] {
+			continue
 		}
-	} else {
-		// With -c, SET1 is replaced by its complement: every byte not in
-		// SET1, in byte order. Characters in SET1 then pass through.
-		// With -t, the effective SET1 is truncated to the length of SET2,
-		// after complementing. (On `tr -ct` uutils 0.0.17 translates every
-		// byte to the last character of SET2 instead, which disagrees with
-		// GNU 9.4; this port follows GNU, and that combination is
-		// deliberately untested against the reference.)
-		mut eff_set1 := if set.complement { complement_of(set.set1) } else { set.set1 }
-		if set.truncate && eff_set1.len > set.set2.len {
-			eff_set1 = eff_set1[..set.set2.len]
+		c := translation[b]
+		if squeezable[c] && output.len > 0 && output.last() == c {
+			continue
 		}
-		mut prev := u8(0)
-		mut have_prev := false
-		for b in input {
-			idx := eff_set1.index(b.ascii_str()) or { -1 }
-			mut tb := b
-			if idx >= 0 {
-				if idx < set.set2.len {
-					tb = set.set2[idx]
-				} else if set.set2.len > 0 {
-					// A short SET2 is extended by repeating its last character.
-					tb = set.set2[set.set2.len - 1]
-				}
-			}
-			// With -s and two SETs, repeats of SET2 characters are squeezed
-			// after translation.
-			if set.squeeze && set.set2.len > 0 && have_prev && tb == prev
-				&& set.set2.contains(tb.ascii_str()) {
-				continue
-			}
-			output << tb
-			prev = tb
-			have_prev = true
-		}
+		output << c
 	}
 
 	mut stdout := os.stdout()
@@ -115,6 +75,8 @@ fn complement_of(s string) string {
 
 fn parse_set(s string, star_pad_to int) string {
 	mut result := ''
+	mut pad_at := -1
+	mut pad_char := u8(0)
 	mut i := 0
 	for i < s.len {
 		if s[i] == `\\` && i + 1 < s.len {
@@ -256,28 +218,27 @@ fn parse_set(s string, star_pad_to int) string {
 				j++
 			}
 			if j < s.len && s[j] == `]` {
-				if n_str == '' {
-					mut reps := star_pad_to - result.len
-					if reps < 0 {
-						reps = 0
+				base := if n_str.starts_with('0') { 8 } else { 10 }
+				mut n := 0
+				for ch in n_str {
+					digit := int(ch) - int(`0`)
+					if digit >= base || n > (max_int - digit) / base {
+						common.exit_with_error_message(app_name, 'invalid repeat count: ${n_str}')
 					}
-					for _ in 0 .. reps {
-						result += c.ascii_str()
+					n = n * base + digit
+				}
+				if n == 0 {
+					if star_pad_to < 0 {
+						eprintln('${app_name}: the [c*] repeat construct may not appear in string1')
+						exit(1)
 					}
+					if pad_at >= 0 {
+						common.exit_with_error_message(app_name, 'only one [c*] repeat construct may appear in string2')
+					}
+					pad_at = result.len
+					pad_char = c
 				} else {
-					mut n := 0
-					if n_str.len > 1 && n_str[0] == `0` {
-						for ch in n_str.bytes() {
-							n = n * 8 + int(ch) - int(`0`)
-						}
-					} else {
-						for ch in n_str.bytes() {
-							n = n * 10 + int(ch) - int(`0`)
-						}
-					}
-					for _ in 0 .. n {
-						result += c.ascii_str()
-					}
+					result += c.ascii_str().repeat(n)
 				}
 				i = j + 1
 			} else {
@@ -295,6 +256,11 @@ fn parse_set(s string, star_pad_to int) string {
 			result += s[i].ascii_str()
 			i++
 		}
+	}
+	// A bare repeat fills only the space left by all other elements,
+	// including ranges and classes following the repeat.
+	if pad_at >= 0 && result.len < star_pad_to {
+		return result[..pad_at] + pad_char.ascii_str().repeat(star_pad_to - result.len) + result[pad_at..]
 	}
 	return result
 }
@@ -316,29 +282,16 @@ fn args() !Settings {
 	if rest.len == 0 {
 		common.exit_with_error_message(app_name, 'missing operand')
 	}
-	if !delete && !squeeze && rest.len < 2 {
+	if delete == squeeze && rest.len < 2 {
 		common.exit_with_error_message(app_name, "missing operand after '${rest[0]}'")
 	}
 
-	mut set1 := ''
-	mut set2 := ''
-	if has_bare_star(rest[0]) {
-		// Exit code and empty output match GNU and uutils. The stderr text
-		// matches GNU exactly; uutils 0.0.17 appends a blank line that GNU
-		// does not have (measured on this machine), so the tests pin the
-		// GNU bytes rather than comparing against the reference here.
-		eprintln('${app_name}: the [c*] repeat construct may not appear in string1')
-		exit(1)
+	if rest.len > 2 || (delete && !squeeze && rest.len > 1) {
+		common.exit_with_error_message(app_name, 'extra operand')
 	}
-	if delete || squeeze {
-		set1 = parse_set(rest[0], -1)
-		if squeeze && rest.len > 1 {
-			set2 = parse_set(rest[1], set1.len)
-		}
-	} else {
-		set1 = parse_set(rest[0], -1)
-		set2 = parse_set(rest[1], set1.len)
-	}
+	first := parse_set(rest[0], -1)
+	set1 := if complement { complement_of(first) } else { first }
+	set2 := if rest.len == 2 { parse_set(rest[1], set1.len) } else { '' }
 	if !delete && rest.len > 1 && set2.len == 0 && !truncate {
 		// Exit code and empty output match GNU and uutils. The stderr text
 		// matches GNU exactly; uutils 0.0.17 appends a blank line that GNU
@@ -349,28 +302,11 @@ fn args() !Settings {
 	}
 
 	return Settings{
-		delete:     delete
-		squeeze:    squeeze
-		complement: complement
-		truncate:   truncate
-		set1:       set1
-		set2:       set2
+		delete:    delete
+		squeeze:   squeeze
+		translate: !delete && rest.len == 2
+		truncate:  truncate
+		set1:      set1
+		set2:      set2
 	}
-}
-
-// has_bare_star reports whether s contains a [c*] repeat construct with no
-// repeat count. Backslash-escaped characters are skipped.
-fn has_bare_star(s string) bool {
-	mut i := 0
-	for i + 3 < s.len {
-		if s[i] == `\\` {
-			i += 2
-			continue
-		}
-		if s[i] == `[` && s[i + 2] == `*` && s[i + 3] == `]` {
-			return true
-		}
-		i++
-	}
-	return false
 }
