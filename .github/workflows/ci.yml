@@ -187,7 +187,7 @@ jobs:
             name=$(basename "$d")
             # A tool directory is one holding at least one .v file.
             compgen -G "$d*.v" >/dev/null || continue
-            if grep -qx "$name" <<< "$ignored"; then
+            if grep -Fqx "$name" <<< "$ignored"; then
               skipped=$((skipped + 1))
               continue
             fi
