@@ -1,0 +1,106 @@
+# Use the same GNU suite harness as the informational job in ci.yml.
+name: GNU test suite report
+
+on:
+  schedule:
+    # Weekly, Monday 06:00 UTC. Chosen so a busy day does not race it.
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gnu-suite-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Latest V
+        uses: actions/checkout@v6
+        with:
+          repository: vlang/v
+          path: v
+          persist-credentials: false
+      - name: Build V
+        run: cd v && make && sudo ./v symlink && cd -
+
+      - name: Checkout Coreutils
+        uses: actions/checkout@v6
+        with:
+          path: coreutils
+          # The default token, so the commit below is attributed to Actions.
+          persist-credentials: true
+
+      - name: Build all our tools
+        run: cd coreutils && v run build.vsh
+
+      - name: Restore the GNU suite build cache
+        uses: actions/cache@v4
+        with:
+          path: coreutils/.gnu
+          key: gnu-suite-report-${{ runner.os }}-${{ hashFiles('coreutils/util/gnu_test_suite.vsh') }}
+
+      - name: Run the GNU coreutils test suite
+        shell: bash
+        run: |
+          cd coreutils
+          v run util/gnu_test_suite.vsh --bin-dir bin --jobs "$(nproc)" 2>&1 | tee ../suite-output.txt
+
+      - name: Upload the full suite log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gnu-suite-report-log
+          path: |
+            coreutils/.gnu/coreutils-9.4/tests/test-suite.log
+            coreutils/.gnu/coreutils-9.4/check.log
+            suite-output.txt
+          if-no-files-found: warn
+
+      - name: Update the README with the measured rate
+        run: |
+          cd coreutils
+          python3 - <<'PY'
+          import datetime
+          import pathlib
+          import re
+
+          lines = pathlib.Path("../suite-output.txt").read_text().splitlines()
+          results = [line for line in lines if line.startswith("GNU_SUITE_RESULT ")]
+          if len(results) != 1:
+              raise SystemExit("Expected exactly one GNU suite result")
+          fields = dict(item.split("=", 1) for item in results[0].split()[1:])
+          rate = float(fields["rate"])
+          runnable = int(fields["runnable"])
+          if runnable <= 0 or not 0 <= rate <= 100:
+              raise SystemExit("No valid GNU suite measurement")
+
+          date = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+          readme = pathlib.Path("README.md")
+          text = readme.read_text()
+          values = {"RATE": f"**{rate:.1f}%** ({runnable} runnable tests)", "UPDATED": date}
+          for key, value in values.items():
+              start = f"<!-- GNU_SUITE_{key} -->"
+              end = f"<!-- /GNU_SUITE_{key} -->"
+              text, count = re.subn(start + ".*?" + end, start + value + end, text)
+              if count != 1:
+                  raise SystemExit(f"Expected one README marker pair for {key}")
+          readme.write_text(text)
+          PY
+
+      - name: Commit the updated README
+        run: |
+          cd coreutils
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet README.md; then
+            echo "README already up to date"
+            exit 0
+          fi
+          git add README.md
+          git commit -m "docs: update the GNU test suite pass rate"
+          git push

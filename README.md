@@ -49,6 +49,18 @@ The completed count is updated automatically by a GitHub Action after merge.
 GNU coreutils. They are not 100% compatiable. If you encounter different behaviors,
 compare against the true GNU coreutils version on the Linux-based tests first.
 
+### GNU coreutils compatibility
+
+The weekly GNU test suite report runs the GNU 9.4 tests with this project's
+binaries first on `PATH`. Run `v run util/gnu_test_suite.vsh` after building
+the tools to reproduce the measurement locally.
+
+Pass rate for <!-- GNU_SUITE_UPDATED -->the first scheduled run<!-- /GNU_SUITE_UPDATED --> is <!-- GNU_SUITE_RATE -->pending<!-- /GNU_SUITE_RATE -->.
+
+The rate covers tests in directories named for tools built in `bin/`. It counts
+errors as failures and excludes skipped tests. The workflow uploads both
+`check.log` and `tests/test-suite.log` for inspection.
+
 ## Completed (82/109) - 75% done!
 
 |  Done   | Cmd       | Descripton                                       | Windows | 

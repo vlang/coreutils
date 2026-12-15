@@ -23,6 +23,7 @@ cat > "$root/Makefile" <<'MAKE'
 abs_top_builddir = $(CURDIR)
 PATH_SEPARATOR = :
 check:
+	@test -z "$(VERBOSE)"
 	@test "$(TESTS)" = "tests/cut/a.sh tests/cut/b.pl"
 	@PATH='$(abs_top_builddir)/src$(PATH_SEPARATOR)'"$$PATH"; . ./tests/init.sh; path_prepend_ ./src; test "$$(cut)" = local
 	@echo 'PASS: tests/cut/a.sh'

@@ -259,7 +259,8 @@ cd "$1"
 only="$2"
 export V_COREUTILS_BIN="$3"
 rm -f tests/test-suite.log
-set -- check SUBDIRS=. VERBOSE=no COLOR_TESTS=no gl_public_submodule_commit=
+# Automake echoes all non-passing tests again for any nonempty VERBOSE.
+set -- check SUBDIRS=. VERBOSE= COLOR_TESTS=no gl_public_submodule_commit=
 if [ -n "$only" ]; then
   shopt -s nullglob
   tests=(tests/"$only"/*.{sh,pl,xpl})
@@ -342,6 +343,8 @@ fn summarize(log string, bin_dir string) {
 		eprintln('no runnable GNU tests were measured')
 		exit(1)
 	}
+	// Publish only completed, non-empty runs.
+	println('GNU_SUITE_RESULT pass=${pass} fail=${fail} error=${errors} skip=${skip} notrun=${unbuilt} runnable=${runnable} rate=${rate:.1f}')
 	if failures.len > 0 {
 		println('')
 		println('failing tests:')
