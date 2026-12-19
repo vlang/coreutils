@@ -61,7 +61,7 @@ The rate covers tests in directories named for tools built in `bin/`. It counts
 errors as failures and excludes skipped tests. The workflow uploads both
 `check.log` and `tests/test-suite.log` for inspection.
 
-## Completed (103/109) - 94% done!
+## Completed (105/110) - 95% done!
 
 |  Done   | Cmd       | Descripton                                       | Windows | 
 | :-----: | --------- | ------------------------------------------------ | ------- |
