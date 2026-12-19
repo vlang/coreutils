@@ -61,7 +61,7 @@ The rate covers tests in directories named for tools built in `bin/`. It counts
 errors as failures and excludes skipped tests. The workflow uploads both
 `check.log` and `tests/test-suite.log` for inspection.
 
-## Completed (82/109) - 75% done!
+## Completed (103/109) - 94% done!
 
 |  Done   | Cmd       | Descripton                                       | Windows | 
 | :-----: | --------- | ------------------------------------------------ | ------- |
@@ -76,18 +76,18 @@ errors as failures and excludes skipped tests. The workflow uploads both
 |         | chcon     | Change SELinux context of file                   | &check; |
 |         | chgrp     | Change group ownership                           |         |
 | &check; | chmod     | Change access permissions                        |         |
-|         | chown     | Change file owner and group                      |         |
-|         | chroot    | Run a command with a different root directory    |         |
+| &check; | chown     | Change file owner and group                      |         |
+| &check; | chroot    | Run a command with a different root directory    |         |
 | &check; | cksum     | Print CRC checksum and byte counts               | &check; |
 | &check; | comm      | Compare two sorted files line by line            | &check; |
 | &check; | coreutils | Multi-call program                               | &check; |
 | &check; | cp        | Copy files and directories                       | &check; |
 | &check; | csplit    | Split a file into context-determined pieces      | &check; |
 | &check; | cut       | Print selected parts of lines                    | &check; |
-|         | date      | Print or set system date and time                | &check; |
+| &check; | date      | Print or set system date and time                | &check; |
 | &check; | dd        | Convert and copy a file                          | &check; |
 | &check; | df        | Report file system disk space usage              |         |
-|         | dir       | Briefly list directory contents                  |         |
+| &check; | dir       | Briefly list directory contents                  |         |
 | &check; | dircolors | Color setup for ls                               | &check; |
 | &check; | dirname   | Strip last file name component                   | &check; |
 | &check; | du        | Estimate file space usage                        | &check; |
@@ -114,10 +114,10 @@ errors as failures and excludes skipped tests. The workflow uploads both
 | &check; | md5sum    | Print or check MD5 digests                       | &check; |
 | &check; | mkdir     | Make directories                                 | &check; |
 | &check; | mkfifo    | Make FIFOs (named pipes)                         | &check; |
-|         | mknod     | Make block or character special files            | &check; |
+| &check; | mknod     | Make block or character special files            |         |
 | &check; | mktemp    | Create temporary file or directory               | &check; |
 | &check; | mv        | Move (rename) files                              | &check; |
-|         | nice      | Run a command with modified niceness             |         |
+| &check; | nice      | Run a command with modified niceness             |         |
 | &check; | nl        | Number lines and write files                     | &check; |
 | &check; | nohup     | Run a command immune to hangups                  | &check; |
 | &check; | nproc     | Print the number of available processors         | &check; |
@@ -125,14 +125,14 @@ errors as failures and excludes skipped tests. The workflow uploads both
 | &check; | od        | Write files in octal or other formats            | &check; |
 | &check; | paste     | Merge lines of files                             | &check; |
 | &check; | pathchk   | Check file name validity and portability         | &check; |
-|         | pinky     | Lightweight finger                               |         |
+| &check; | pinky     | Lightweight finger                               |         |
 | &check; | pr        | Paginate or columnate files for printing         | &check; |
 | &check; | printenv  | Print all or some environment variables          | &check; |
 | &check; | printf    | Format and print data                            | &check; |
-|         | ptx       | Produce permuted indexes                         | &check; |
+| &check; | ptx       | Produce permuted indexes                         | &check; |
 | &check; | pwd       | Print working directory                          | &check; |
 | &check; | readlink  | Print value of a symlink or canonical file name  | &check; |
-|         | realpath  | Print the resolved file name                     | &check; |
+| &check; | realpath  | Print the resolved file name                     | &check; |
 | &check; | rm        | Remove files or directories                      | &check; |
 | &check; | rmdir     | Remove empty directories                         | &check; |
 |         | runcon    | Run a command in specified SELinux context       | &check; |
@@ -146,15 +146,15 @@ errors as failures and excludes skipped tests. The workflow uploads both
 | &check; | shuf      | Shuffling text                                   | &check; |
 | &check; | sleep     | Delay for a specified time                       | &check; |
 | &check; | sort      | Sort text files                                  | &check; |
-|         | split     | Split a file into pieces                         | &check; |
+| &check; | split     | Split a file into pieces                         | &check; |
 | &check; | stat      | Report file or file system status                |         |
-|         | stdbuf    | Run a command with modified I/O stream buffering |         |
-|         | stty      | Print or change terminal characteristics         |         |
+| &check; | stdbuf    | Run a command with modified I/O stream buffering |         |
+| &check; | stty      | Print or change terminal characteristics         |         |
 | &check; | sum       | Print checksum and block counts                  | &check; |
 | &check; | sync      | Synchronize cached writes to persistent storage  | &check; |
 | &check; | tac       | Concatenate and write files in reverse           | &check; |
 | &check; | tail      | Output the last part of files                    | &check; |
-|         | tee       | Redirect output to multiple files or processes   | &check; |
+| &check; | tee       | Redirect output to multiple files or processes   | &check; |
 | &check; | test      | Check file types and compare values              | &check; |
 | &check; | timeout   | Run a command with a time limit                  |         |
 | &check; | touch     | Change file timestamps                           | &check; |
