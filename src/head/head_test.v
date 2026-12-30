@@ -128,3 +128,25 @@ fn test_upto_max_bytes_from_end_option() {
 		'[1] Line in tes',
 	]
 }
+
+fn test_multi_chunk_64k_bytes_and_lines() {
+	big_path := os.join_path(rig.temp_dir, 'big_head_70k.txt')
+	line := '0123456789abcdef'.repeat(4) + '\n' // 65 bytes per line
+	// 1200 lines = 78,000 bytes (> 64 KiB buffer)
+	mut content := ''
+	for _ in 0 .. 1200 {
+		content += line
+	}
+	os.write_file(big_path, content)!
+	defer {
+		os.rm(big_path) or {}
+	}
+
+	res_bytes := os.exec(testing.split_args('${executable_under_test} -c 70000 ${big_path}'))
+	assert res_bytes.exit_code == 0
+	assert res_bytes.output == content[..70000]
+
+	res_lines := os.exec(testing.split_args('${executable_under_test} -n 1100 ${big_path}'))
+	assert res_lines.exit_code == 0
+	assert res_lines.output == content[..1100 * line.len]
+}

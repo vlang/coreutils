@@ -5,6 +5,7 @@ import io
 
 const name = 'head'
 const buf_size = 256
+const read_buf_size = 64 * 1024
 const newline_char = u8(10)
 const nul_char = u8(0)
 const space_char = u8(32)
@@ -24,39 +25,34 @@ fn write_header(name string, first_file bool) {
 
 @[direct_array_access]
 fn write_bytes(file_ptr os.File, num_bytes int) {
+	if num_bytes <= 0 {
+		return
+	}
 	mut m_bytes_to_write := num_bytes
-	adj_buf_size := if num_bytes < buf_size { num_bytes } else { buf_size }
-	mut output_buf := strings.new_builder(adj_buf_size)
+	adj_buf_size := if num_bytes < read_buf_size { num_bytes } else { read_buf_size }
 	mut reading_buf := []u8{len: adj_buf_size}
+	mut out := os.stdout()
 	mut cursor := u64(0)
 
-	for m_bytes_to_write != 0 {
+	for m_bytes_to_write > 0 {
 		read_bytes_num := file_ptr.read_bytes_into(cursor, mut reading_buf) or { break }
-		cursor += u64(read_bytes_num)
-
 		if read_bytes_num == 0 {
-			m_bytes_to_write = 0
+			break
 		}
-		// reached end of file
-
-		for i := 0; i < read_bytes_num; i++ {
-			c := reading_buf[i]
-			output_buf.write_u8(c)
-			m_bytes_to_write--
-			print(output_buf.str())
-			output_buf.clear()
-			if m_bytes_to_write == 0 {
-				break
-			}
+		cursor += u64(read_bytes_num)
+		to_write := if read_bytes_num < m_bytes_to_write {
+			read_bytes_num
+		} else {
+			m_bytes_to_write
 		}
+		out.write(reading_buf[..to_write]) or { break }
+		m_bytes_to_write -= to_write
 	}
-
-	print(output_buf.str())
 }
 
 fn write_bytes_upto_max(file_ptr os.File, num_bytes int) {
-	mut output_buf := strings.new_builder(buf_size)
-	mut reading_buf := []u8{len: buf_size}
+	mut output_buf := strings.new_builder(read_buf_size)
+	mut reading_buf := []u8{len: read_buf_size}
 	mut cursor := u64(0)
 
 	for {
@@ -68,10 +64,7 @@ fn write_bytes_upto_max(file_ptr os.File, num_bytes int) {
 		}
 		// reached end of file
 
-		for i := 0; i < read_bytes_num; i++ {
-			c := reading_buf[i]
-			output_buf.write_u8(c)
-		}
+		output_buf.write(reading_buf[..read_bytes_num]) or { break }
 	}
 
 	mut back_to_lookup := output_buf.len + num_bytes
@@ -81,41 +74,40 @@ fn write_bytes_upto_max(file_ptr os.File, num_bytes int) {
 		output_buf.go_back_to(back_to_lookup)
 	}
 
-	print(output_buf.str())
+	if output_buf.len > 0 {
+		mut out := os.stdout()
+		out.write(output_buf) or {}
+	}
 }
 
 @[direct_array_access]
 fn write_lines(file os.File, num_lines int, delim_char u8) {
+	if num_lines <= 0 {
+		return
+	}
 	mut m_lines_to_write := num_lines
-	mut f_reader := io.new_buffered_reader(reader: file)
-	mut output_buf := strings.new_builder(buf_size)
-	mut reading_buf := []u8{len: buf_size}
+	mut f_reader := io.new_buffered_reader(reader: file, cap: read_buf_size)
+	mut reading_buf := []u8{len: read_buf_size}
+	mut out := os.stdout()
 
-	for m_lines_to_write != 0 {
-		read_bytes_num := f_reader.read(mut reading_buf) or {
-			m_lines_to_write = 0
-			continue
-		}
+	for m_lines_to_write > 0 {
+		read_bytes_num := f_reader.read(mut reading_buf) or { break }
 		if read_bytes_num == 0 {
-			m_lines_to_write = 0
+			break
 		}
-		// reached end of file
 
+		mut emit_end := read_bytes_num
 		for i := 0; i < read_bytes_num; i++ {
-			c := reading_buf[i]
-			output_buf.write_u8(c)
-			if c == delim_char {
+			if reading_buf[i] == delim_char {
 				m_lines_to_write--
-				print(output_buf.str())
-				output_buf.clear()
 				if m_lines_to_write == 0 {
+					emit_end = i + 1
 					break
 				}
 			}
 		}
+		out.write(reading_buf[..emit_end]) or { break }
 	}
-
-	output_buf.str()
 }
 
 fn write_lines_upto_max(file_ptr os.File, num_lines int, delim_char u8) {
