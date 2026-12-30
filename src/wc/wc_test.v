@@ -191,3 +191,23 @@ fn test_under_16k_line_counts_max_line() {
 	assert res.exit_code == 0
 	assert res.output.trim_space() == '1     2 16401 16401 16383 ${long_under_16k}'
 }
+
+fn test_multi_chunk_64k_and_split_utf8_char_count() {
+	split_utf8_path := os.join_path(rig.temp_dir, 'split_utf8_64k.txt')
+	// Place a 4-byte UTF-8 emoji spanning byte offset 65534..65538 (across 64 KiB boundary).
+	prefix := 'a'.repeat(65534)
+	emoji := '🚀' // 4 UTF-8 bytes, 1 Unicode rune
+	suffix := ' bc\nsecond\tline\n'
+	content := '${prefix}${emoji}${suffix}'
+	os.write_file(split_utf8_path, content)!
+	defer {
+		os.rm(split_utf8_path) or {}
+	}
+
+	res := os.exec(testing.split_args('${executable_under_test} -cmwlL ${split_utf8_path}'))
+	assert res.exit_code == 0
+	expected_bytes := content.len
+	expected_chars := prefix.len + 1 + suffix.len
+	// wc.v prints columns in order: lines, words, bytes, chars, max_line_length.
+	assert res.output.trim_space() == '2     4 ${expected_bytes} ${expected_chars} 65541 ${split_utf8_path}'
+}

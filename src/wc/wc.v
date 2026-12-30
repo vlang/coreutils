@@ -1,6 +1,5 @@
 import os
 import common
-import sync
 import arrays
 
 // Adapted from:
@@ -9,7 +8,7 @@ import arrays
 // https://github.com/ajeetdsouza/blog-wc-go
 
 const application_name = 'wc'
-const buffer_size = 16 * 1024
+const buffer_size = 64 * 1024
 const new_line = `\n`
 const space = ` `
 const tab = `\t`
@@ -17,13 +16,6 @@ const carriage_return = `\r`
 const vertical_tab = `\v`
 const form_feed = `\f`
 const file_list_sep = '\x00'
-
-struct FileChunk {
-mut:
-	prev_char_is_space bool
-	buffer             []u8
-	is_last_chunk      bool
-}
 
 struct Count {
 mut:
@@ -41,12 +33,21 @@ mut:
 	file os.File
 }
 
-fn get_count(chunk FileChunk, last_line_length u32) (Count, u32) {
-	mut count := Count{'', 0, 0, 0, 0, 0}
-	mut prev_char_is_space := chunk.prev_char_is_space
+// scan_buffer counts lines, words, max display line length, and (when count_chars
+// is true) UTF-8 codepoints in-place without cloning `buffer` or allocating
+// intermediate strings/rune arrays.
+@[direct_array_access]
+fn scan_buffer(buffer []u8, prev_is_space bool, last_line_length u32, count_chars bool) (Count, u32, bool) {
+	mut count := Count{}
+	mut prev_char_is_space := prev_is_space
 	mut line_length := last_line_length
+	mut chars := u32(0)
 
-	for b in chunk.buffer {
+	for i := 0; i < buffer.len; i++ {
+		b := buffer[i]
+		if count_chars && (b & 0xc0) != 0x80 {
+			chars++
+		}
 		match b {
 			`\r` {
 				continue
@@ -80,51 +81,23 @@ fn get_count(chunk FileChunk, last_line_length u32) (Count, u32) {
 	if line_length > count.max_line_length {
 		count.max_line_length = line_length
 	}
+	count.char_count = chars
 
-	return count, line_length
+	return count, line_length, prev_char_is_space
 }
 
-fn is_space(b u8) bool {
-	return b == new_line || b == space || b == tab || b == carriage_return || b == vertical_tab
-		|| b == form_feed
-}
-
-struct FileReader {
-mut:
-	file               os.File
-	last_char_is_space bool
-	mutex              sync.Mutex
-}
-
-// read_chunk reads the next buffer_size bytes. os.File.read signals
-// exhaustion with an os.Eof error, which the caller has to tell apart from a
-// genuine read failure.
-fn (mut file_reader FileReader) read_chunk(mut buffer []u8) !FileChunk {
-	file_reader.mutex.@lock()
+fn count_file(mut file os.File, count_chars bool) Count {
 	defer {
-		file_reader.mutex.unlock()
+		file.close()
 	}
 
-	nbytes := file_reader.file.read(mut buffer) or { return err }
-	if nbytes == 0 {
-		return os.Eof{}
-	}
-	mut chunk := FileChunk{file_reader.last_char_is_space, buffer[..nbytes].clone(), false}
-	file_reader.last_char_is_space = is_space(buffer[nbytes - 1])
-	if nbytes < buffer.len {
-		chunk.is_last_chunk = true
-	}
-	return chunk
-}
-
-fn file_reader_counter(mut file_reader FileReader) Count {
 	mut buffer := []u8{len: buffer_size}
-	mut total_count := Count{'', 0, 0, 0, 0, 0}
-	mut count := Count{'', 0, 0, 0, 0, 0}
+	mut total_count := Count{}
 	mut line_length := u32(0)
+	mut prev_char_is_space := true
 
 	for {
-		chunk := file_reader.read_chunk(mut buffer) or {
+		nbytes := file.read(mut buffer) or {
 			match err {
 				os.Eof {
 					break
@@ -135,28 +108,29 @@ fn file_reader_counter(mut file_reader FileReader) Count {
 				}
 			}
 		}
+		if nbytes == 0 {
+			break
+		}
 
-		count, line_length = get_count(chunk, line_length)
+		count, next_line_length, next_prev_space := scan_buffer(buffer[..nbytes],
+			prev_char_is_space, line_length, count_chars)
+		line_length = next_line_length
+		prev_char_is_space = if buffer[nbytes - 1] == carriage_return {
+			true
+		} else {
+			next_prev_space
+		}
 
 		total_count.line_count += count.line_count
 		total_count.word_count += count.word_count
-		total_count.byte_count += u32(chunk.buffer.len)
-		total_count.char_count += u32(chunk.buffer.bytestr().runes().len)
+		total_count.byte_count += u32(nbytes)
+		total_count.char_count += count.char_count
 		if count.max_line_length > total_count.max_line_length {
 			total_count.max_line_length = count.max_line_length
 		}
 	}
 
 	return total_count
-}
-
-fn count_file(mut file os.File) Count {
-	defer {
-		file.close()
-	}
-
-	mut file_reader := &FileReader{file, true, sync.new_mutex()}
-	return file_reader_counter(mut file_reader)
 }
 
 fn get_files(args []string) []Pair {
@@ -232,7 +206,7 @@ fn main() {
 
 	mut results := []Count{}
 	for mut p in get_files(args) {
-		mut count := count_file(mut p.file)
+		mut count := count_file(mut p.file, chars_opt)
 		count.name = p.name
 		results << count
 	}
